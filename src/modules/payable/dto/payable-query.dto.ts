@@ -1,5 +1,5 @@
 import { IsIn, IsOptional, IsUUID, Matches } from "class-validator";
-import { PaginationQueryDto } from "../../../common/dto/pagination-query.dto";
+import { SortedPaginationQueryDto } from "../../../common/dto/sorted-pagination-query.dto";
 
 export const PAYABLE_FILTERS = [
   "pending",
@@ -32,7 +32,22 @@ export class PayableSummaryQueryDto {
   dueTo?: string;
 }
 
-export class PayableListQueryDto extends PaginationQueryDto {
+/** Colunas pelas quais a listagem de contas a pagar ordena (sem ela, pela situação). */
+export const PAYABLE_SORT_KEYS = [
+  "dueDate",
+  "description",
+  "payee",
+  "category",
+  "amount",
+  "paidAt",
+] as const;
+export type PayableSortKey = (typeof PAYABLE_SORT_KEYS)[number];
+
+export class PayableListQueryDto extends SortedPaginationQueryDto {
+  @IsOptional()
+  @IsIn(PAYABLE_SORT_KEYS)
+  sortBy?: PayableSortKey;
+
   @IsOptional()
   @IsIn(PAYABLE_FILTERS, { message: "Situação inválida" })
   status?: PayableFilter;

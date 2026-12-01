@@ -25,9 +25,14 @@ import { AuditService } from "../audit/audit.service";
 import { PlanLimitService } from "../company-access/plan-limit.service";
 import { CompanyService } from "../company/company.service";
 import { CreateUserDto } from "./dto/create-user.dto";
-import { FindUsersQueryDto } from "./dto/find-users-query.dto";
+import {
+  FindUsersQueryDto,
+  type UserSortKey,
+} from "./dto/find-users-query.dto";
 import { ResetPasswordDto } from "./dto/reset-password.dto";
 import { UpdateUserDto } from "./dto/update-user.dto";
+import { buildOrderBy, type SortDir } from "../../common/sort/build-order-by";
+import { activeFirst } from "../../common/sort/common-orders";
 
 export type PublicUser = Omit<User, "password">;
 
@@ -82,6 +87,17 @@ export type UserProfile = Prisma.UserGetPayload<{
  * - ninguém exclui nem altera o tipo da própria conta.
  * Usuários fora do alcance de quem consulta se comportam como inexistentes (404).
  */
+// Ordem por coluna da listagem. Usuário não tem nome normalizado: o banco
+// (collation en_US.utf8) já ordena sem separar maiúsculas; o status desempata pelo nome.
+const USER_ORDER: Record<
+  UserSortKey,
+  (dir: SortDir) => Prisma.UserOrderByWithRelationInput[]
+> = {
+  name: (dir) => [{ name: dir }],
+  email: (dir) => [{ email: dir }],
+  status: (dir) => [activeFirst(dir), { name: "asc" }],
+};
+
 @Injectable()
 export class UserService {
   constructor(
@@ -206,7 +222,7 @@ export class UserService {
   }
 
   async findAll(
-    { page, limit, companyId, name }: FindUsersQueryDto,
+    { page, limit, companyId, name, sortBy, sortDir }: FindUsersQueryDto,
     currentUser: AuthenticatedUser,
   ): Promise<PaginatedResult<UserListItem>> {
     // A listagem traz ativos e inativos (o status vem do deletedAt), para que
@@ -223,7 +239,7 @@ export class UserService {
         where,
         omit: omitPassword,
         include: { people: { select: { type: true, profession: true } } },
-        orderBy: { createdAt: "desc" },
+        orderBy: buildOrderBy(USER_ORDER, sortBy, sortDir, "name"),
         skip: (page - 1) * limit,
         take: limit,
       }),

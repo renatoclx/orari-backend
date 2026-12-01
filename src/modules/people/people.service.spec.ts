@@ -319,6 +319,53 @@ describe("PeopleService", () => {
       },
     );
 
+    const orderOfFindMany = () =>
+      (prismaMock.people.findMany.mock.calls[0] as [{ orderBy: unknown }])[0]
+        .orderBy;
+
+    it("deve ordenar pelo nome (sem acentos), A→Z, por padrão", async () => {
+      prismaMock.people.findMany.mockResolvedValue([]);
+      prismaMock.people.count.mockResolvedValue(0);
+
+      await peopleService.findAll({ page: 1, limit: 10 }, COMPANY_ID);
+
+      expect(orderOfFindMany()).toEqual([
+        { normalizedName: "asc" },
+        { id: "asc" },
+      ]);
+    });
+
+    it("deve ordenar pela coluna pedida, com os vazios no fim", async () => {
+      prismaMock.people.findMany.mockResolvedValue([]);
+      prismaMock.people.count.mockResolvedValue(0);
+
+      await peopleService.findAll(
+        { page: 1, limit: 10, sortBy: "birthDate", sortDir: "desc" },
+        COMPANY_ID,
+      );
+
+      expect(orderOfFindMany()).toEqual([
+        { birthDate: { sort: "desc", nulls: "last" } },
+        { id: "desc" },
+      ]);
+    });
+
+    it("deve ordenar pelo status com os ativos primeiro e desempatar pelo nome", async () => {
+      prismaMock.people.findMany.mockResolvedValue([]);
+      prismaMock.people.count.mockResolvedValue(0);
+
+      await peopleService.findAll(
+        { page: 1, limit: 10, sortBy: "status" },
+        COMPANY_ID,
+      );
+
+      expect(orderOfFindMany()).toEqual([
+        { deletedAt: { sort: "asc", nulls: "first" } },
+        { normalizedName: "asc" },
+        { id: "asc" },
+      ]);
+    });
+
     it("deve combinar o escopo da empresa com os filtros", async () => {
       prismaMock.people.findMany.mockResolvedValue([
         { ...people, contacts: [principalContact] },

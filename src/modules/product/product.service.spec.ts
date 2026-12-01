@@ -251,7 +251,7 @@ describe("ProductService", () => {
           ],
         },
         ...details,
-        orderBy: [{ name: "asc" }, { id: "asc" }],
+        orderBy: [{ normalizedName: "asc" }, { id: "asc" }],
         skip: 0,
         take: 10,
       });

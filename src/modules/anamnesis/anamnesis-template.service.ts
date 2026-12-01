@@ -18,6 +18,8 @@ import { CreateAnamnesisTemplateDto } from "./dto/create-anamnesis-template.dto"
 import { FindAnamnesisTemplatesQueryDto } from "./dto/find-anamnesis-templates-query.dto";
 import { AnamnesisQuestionDto } from "./dto/anamnesis-question.dto";
 import { UpdateAnamnesisTemplateDto } from "./dto/update-anamnesis-template.dto";
+import { buildOrderBy } from "../../common/sort/build-order-by";
+import { NAME_ACTIVE_FLAG_ORDER } from "../../common/sort/common-orders";
 
 const ENTITY_TYPE = "ANAMNESIS_TEMPLATE";
 
@@ -126,7 +128,14 @@ export class AnamnesisTemplateService {
   }
 
   async findAll(
-    { page, limit, name, isActive }: FindAnamnesisTemplatesQueryDto,
+    {
+      page,
+      limit,
+      name,
+      isActive,
+      sortBy,
+      sortDir,
+    }: FindAnamnesisTemplatesQueryDto,
     currentUser: AuthenticatedUser,
   ): Promise<PaginatedResult<AnamnesisTemplateResponse>> {
     await this.accessService.ensureAccess(currentUser);
@@ -141,7 +150,7 @@ export class AnamnesisTemplateService {
       this.prisma.anamnesisTemplate.findMany({
         where,
         ...withCurrentVersion,
-        orderBy: { name: "asc" },
+        orderBy: buildOrderBy(NAME_ACTIVE_FLAG_ORDER, sortBy, sortDir, "name"),
         skip: (page - 1) * limit,
         take: limit,
       }),

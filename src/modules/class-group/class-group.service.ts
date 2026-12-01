@@ -26,9 +26,19 @@ import { PeopleService } from "../people/people.service";
 import { ServiceService } from "../service/service.service";
 import { ClassGroupDayDto } from "./dto/class-group-day.dto";
 import { CreateClassGroupDto } from "./dto/create-class-group.dto";
-import { FindClassGroupsQueryDto } from "./dto/find-class-groups-query.dto";
+import {
+  FindClassGroupsQueryDto,
+  type ClassGroupSortKey,
+} from "./dto/find-class-groups-query.dto";
 import { UpdateClassGroupDto } from "./dto/update-class-group.dto";
 import { formatZonedDateTime, WEEK_DAY_LABEL } from "./class-group-schedule";
+import { buildOrderBy, type SortDir } from "../../common/sort/build-order-by";
+import {
+  activeFlagFirst,
+  byNormalizedName,
+  nullsLast,
+} from "../../common/sort/common-orders";
+import { isForeignKeyViolation } from "../../prisma/prisma-errors";
 
 // Serviço, profissional e dias vêm junto com a turma; a coluna de busca fica de fora.
 const withDetails = {
@@ -42,6 +52,8 @@ const withDetails = {
       select: { weekDay: true, startTime: true },
       orderBy: [{ weekDay: "asc" }, { startTime: "asc" }],
     },
+    // Vínculos que impedem a exclusão (ver remove).
+    _count: { select: { sessions: true, recurringAppointments: true } },
   },
 } satisfies Prisma.ClassGroupDefaultArgs;
 
@@ -54,9 +66,17 @@ export interface ClassGroupDayResponse {
   endTime: string;
 }
 
-export type ClassGroupResponse = Omit<ClassGroupWithDetails, "days"> & {
+export type ClassGroupResponse = Omit<
+  ClassGroupWithDetails,
+  "days" | "_count"
+> & {
   days: ClassGroupDayResponse[];
+  /** Inativa e sem sessões nem alunos fixos: pode ser excluída. */
+  deletable: boolean;
 };
+
+const LINKED_CLASS_GROUP =
+  "A turma tem alunos ou sessões registradas: ela pode ficar inativa, mas não pode ser excluída";
 
 /**
  * Recorrências (avulsas ou de plano) encaixadas na turma: os alunos fixos.
@@ -100,6 +120,24 @@ interface WeeklySlot {
  * Serviço, profissional e dias não mudam depois do cadastro. Não há exclusão: a
  * turma é inativada e pode ser reativada.
  */
+// Ordem por coluna da listagem. O nome da turma é opcional: sem nome vai para
+// o fim; serviço e profissional pelo nome deles; o status (isActive) e as
+// demais desempatam pelo nome.
+const groupName = (dir: SortDir) => nullsLast("normalizedName", dir);
+const CLASS_GROUP_ORDER: Record<
+  ClassGroupSortKey,
+  (dir: SortDir) => Prisma.ClassGroupOrderByWithRelationInput[]
+> = {
+  name: (dir) => [groupName(dir)],
+  service: (dir) => [{ service: byNormalizedName(dir) }, groupName("asc")],
+  professional: (dir) => [
+    { professional: byNormalizedName(dir) },
+    groupName("asc"),
+  ],
+  capacity: (dir) => [{ capacity: dir }, groupName("asc")],
+  status: (dir) => [activeFlagFirst(dir), groupName("asc")],
+};
+
 @Injectable()
 export class ClassGroupService {
   constructor(
@@ -154,6 +192,8 @@ export class ClassGroupService {
       professionalId,
       from,
       to,
+      sortBy,
+      sortDir,
     }: FindClassGroupsQueryDto,
     companyId: string,
   ): Promise<PaginatedResult<ClassGroupResponse>> {
@@ -170,8 +210,7 @@ export class ClassGroupService {
       this.prisma.classGroup.findMany({
         where,
         ...withDetails,
-        // Da mais recente para a mais antiga; o id desempata para a paginação não repetir registros.
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        orderBy: buildOrderBy(CLASS_GROUP_ORDER, sortBy, sortDir, "name"),
         skip: (page - 1) * limit,
         take: limit,
       }),
@@ -323,6 +362,37 @@ export class ClassGroupService {
       where: { id: { in: sessions.map((session) => session.id) } },
       data: { capacity, updatedAt: now },
     });
+  }
+
+  /**
+   * Exclusão definitiva (business-rules/turmas.md): só da turma inativa que
+   * nunca teve aluno, ou seja, sem sessões nem recorrências. Os dias saem junto
+   * (cascade). A conferência e a exclusão vão na mesma transação; se um aluno
+   * entrar no meio, a chave estrangeira barra e a resposta também é 409.
+   */
+  async remove(id: string, companyId: string): Promise<void> {
+    const classGroup = await this.findInCompany(id, companyId);
+    if (classGroup.isActive) {
+      throw new ConflictException("Inative a turma antes de excluí-la");
+    }
+
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const [sessions, members] = await Promise.all([
+          tx.classSession.count({ where: { classGroupId: id } }),
+          tx.recurringAppointment.count({ where: { classGroupId: id } }),
+        ]);
+        if (sessions + members > 0) {
+          throw new ConflictException(LINKED_CLASS_GROUP);
+        }
+        await tx.classGroup.delete({ where: { id } });
+      });
+    } catch (error) {
+      if (isForeignKeyViolation(error)) {
+        throw new ConflictException(LINKED_CLASS_GROUP);
+      }
+      throw error;
+    }
   }
 
   private async findInCompany(
@@ -533,11 +603,15 @@ export class ClassGroupService {
   }
 
   private toResponse(classGroup: ClassGroupWithDetails): ClassGroupResponse {
-    const { days, ...rest } = classGroup;
+    const { days, _count, ...rest } = classGroup;
     const { duration } = classGroup.service;
 
     return {
       ...rest,
+      deletable:
+        !classGroup.isActive &&
+        _count.sessions === 0 &&
+        _count.recurringAppointments === 0,
       days: days.map((day) => {
         const start = minutesOf(formatTimeOfDay(day.startTime));
         return {

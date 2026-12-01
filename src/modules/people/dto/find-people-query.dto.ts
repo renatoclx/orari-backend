@@ -2,14 +2,29 @@ import { Transform } from "class-transformer";
 import {
   IsBoolean,
   IsEnum,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
 } from "class-validator";
 import { PeopleType } from "../../../../generated/prisma/enums";
-import { PaginationQueryDto } from "../../../common/dto/pagination-query.dto";
+import { SortedPaginationQueryDto } from "../../../common/dto/sorted-pagination-query.dto";
 
-export class FindPeopleQueryDto extends PaginationQueryDto {
+/** Colunas pelas quais a listagem de pessoas ordena (padrão: nome). */
+export const PEOPLE_SORT_KEYS = [
+  "name",
+  "document",
+  "birthDate",
+  "profession",
+  "status",
+] as const;
+export type PeopleSortKey = (typeof PEOPLE_SORT_KEYS)[number];
+
+export class FindPeopleQueryDto extends SortedPaginationQueryDto {
+  @IsOptional()
+  @IsIn(PEOPLE_SORT_KEYS)
+  sortBy?: PeopleSortKey;
+
   /** Busca parcial, sem diferenciar acentos nem maiúsculas. */
   @IsOptional()
   @IsString()

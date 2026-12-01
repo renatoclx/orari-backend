@@ -92,7 +92,7 @@ describe("ProductCategoryService", () => {
         normalizedName: { contains: "cosme" },
       },
       omit,
-      orderBy: [{ name: "asc" }, { id: "asc" }],
+      orderBy: [{ normalizedName: "asc" }, { id: "asc" }],
       skip: 5,
       take: 5,
     });

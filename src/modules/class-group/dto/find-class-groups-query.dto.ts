@@ -2,14 +2,29 @@ import { Transform, Type } from "class-transformer";
 import {
   IsBoolean,
   IsDate,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
 } from "class-validator";
-import { PaginationQueryDto } from "../../../common/dto/pagination-query.dto";
+import { SortedPaginationQueryDto } from "../../../common/dto/sorted-pagination-query.dto";
 
-export class FindClassGroupsQueryDto extends PaginationQueryDto {
+/** Colunas pelas quais a listagem de turmas ordena (padrão: nome). */
+export const CLASS_GROUP_SORT_KEYS = [
+  "name",
+  "service",
+  "professional",
+  "capacity",
+  "status",
+] as const;
+export type ClassGroupSortKey = (typeof CLASS_GROUP_SORT_KEYS)[number];
+
+export class FindClassGroupsQueryDto extends SortedPaginationQueryDto {
+  @IsOptional()
+  @IsIn(CLASS_GROUP_SORT_KEYS)
+  sortBy?: ClassGroupSortKey;
+
   /** Busca parcial pelo nome, sem diferenciar acentos nem maiúsculas. */
   @IsOptional()
   @IsString()

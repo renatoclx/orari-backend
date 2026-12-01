@@ -12,6 +12,8 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { CreateProductCategoryDto } from "./dto/create-product-category.dto";
 import { FindProductCategoriesQueryDto } from "./dto/find-product-categories-query.dto";
 import { UpdateProductCategoryDto } from "./dto/update-product-category.dto";
+import { buildOrderBy } from "../../common/sort/build-order-by";
+import { NAME_ACTIVE_FLAG_ORDER } from "../../common/sort/common-orders";
 
 export type PublicProductCategory = Omit<ProductCategory, "normalizedName">;
 
@@ -48,7 +50,14 @@ export class ProductCategoryService {
   }
 
   async findAll(
-    { page, limit, name, isActive }: FindProductCategoriesQueryDto,
+    {
+      page,
+      limit,
+      name,
+      isActive,
+      sortBy,
+      sortDir,
+    }: FindProductCategoriesQueryDto,
     companyId: string,
   ): Promise<PaginatedResult<PublicProductCategory>> {
     const where: Prisma.ProductCategoryWhereInput = {
@@ -62,7 +71,7 @@ export class ProductCategoryService {
         where,
         omit: omitSearchColumn,
         // O id desempata nomes iguais na paginação.
-        orderBy: [{ name: "asc" }, { id: "asc" }],
+        orderBy: buildOrderBy(NAME_ACTIVE_FLAG_ORDER, sortBy, sortDir, "name"),
         skip: (page - 1) * limit,
         take: limit,
       }),

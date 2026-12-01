@@ -30,7 +30,10 @@ import { CreateClientPlanDto } from "./dto/create-client-plan.dto";
 import {
   ClientPlanStatus,
   FindClientPlansQueryDto,
+  type ClientPlanSortKey,
 } from "./dto/find-client-plans-query.dto";
+import { buildOrderBy, type SortDir } from "../../common/sort/build-order-by";
+import { byNormalizedName } from "../../common/sort/common-orders";
 
 /**
  * A contratação é devolvida com os dados relacionados que as telas desenham sem
@@ -87,6 +90,19 @@ export type ClientPlanResponse = Omit<
  * pagamentos pelo PaymentService, todos na mesma transação. As contas de
  * valores e datas ficam em client-plan.calculations.ts.
  */
+// Ordem por coluna da listagem. Cliente e plano pelo nome deles; no mesmo
+// cliente (ou plano), a contratação mais recente vem primeiro.
+const newestFirst = { startDate: "desc" as const };
+const CLIENT_PLAN_ORDER: Record<
+  ClientPlanSortKey,
+  (dir: SortDir) => Prisma.ClientPlanOrderByWithRelationInput[]
+> = {
+  client: (dir) => [{ client: byNormalizedName(dir) }, newestFirst],
+  plan: (dir) => [{ plan: byNormalizedName(dir) }, newestFirst],
+  period: (dir) => [{ startDate: dir }],
+  total: (dir) => [{ totalAmount: dir }],
+};
+
 @Injectable()
 export class ClientPlanService {
   constructor(
@@ -222,7 +238,15 @@ export class ClientPlanService {
   }
 
   async findAll(
-    { page, limit, clientId, planId, status }: FindClientPlansQueryDto,
+    {
+      page,
+      limit,
+      clientId,
+      planId,
+      status,
+      sortBy,
+      sortDir,
+    }: FindClientPlansQueryDto,
     companyId: string,
   ): Promise<PaginatedResult<ClientPlanResponse>> {
     const where: Prisma.ClientPlanWhereInput = {
@@ -236,9 +260,7 @@ export class ClientPlanService {
       this.prisma.clientPlan.findMany({
         where,
         ...withDetails,
-        // Da contratação mais recente para a mais antiga. O id desempata
-        // contratações criadas no mesmo instante e mantém a paginação estável.
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        orderBy: buildOrderBy(CLIENT_PLAN_ORDER, sortBy, sortDir, "client"),
         skip: (page - 1) * limit,
         take: limit,
       }),

@@ -11,6 +11,8 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { CreatePaymentMethodDto } from "./dto/create-payment-method.dto";
 import { FindPaymentMethodsQueryDto } from "./dto/find-payment-methods-query.dto";
 import { UpdatePaymentMethodDto } from "./dto/update-payment-method.dto";
+import { buildOrderBy } from "../../common/sort/build-order-by";
+import { NAME_STATUS_ORDER } from "../../common/sort/common-orders";
 
 export type PublicPaymentMethod = Omit<PaymentMethod, "normalizedName">;
 
@@ -46,7 +48,14 @@ export class PaymentMethodService {
   }
 
   async findAll(
-    { page, limit, name, isActive }: FindPaymentMethodsQueryDto,
+    {
+      page,
+      limit,
+      name,
+      isActive,
+      sortBy,
+      sortDir,
+    }: FindPaymentMethodsQueryDto,
     companyId: string,
   ): Promise<PaginatedResult<PublicPaymentMethod>> {
     const where: Prisma.PaymentMethodWhereInput = {
@@ -61,7 +70,7 @@ export class PaymentMethodService {
       this.prisma.paymentMethod.findMany({
         where,
         omit: omitSearchColumn,
-        orderBy: { name: "asc" },
+        orderBy: buildOrderBy(NAME_STATUS_ORDER, sortBy, sortDir, "name"),
         skip: (page - 1) * limit,
         take: limit,
       }),

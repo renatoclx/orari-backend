@@ -1,8 +1,27 @@
 import { Transform } from "class-transformer";
-import { IsBoolean, IsNotEmpty, IsOptional, IsString } from "class-validator";
-import { PaginationQueryDto } from "../../../common/dto/pagination-query.dto";
+import {
+  IsBoolean,
+  IsIn,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+} from "class-validator";
+import { SortedPaginationQueryDto } from "../../../common/dto/sorted-pagination-query.dto";
 
-export class FindServicesQueryDto extends PaginationQueryDto {
+/** Colunas pelas quais a listagem de serviços ordena (padrão: nome). */
+export const SERVICE_SORT_KEYS = [
+  "name",
+  "price",
+  "duration",
+  "status",
+] as const;
+export type ServiceSortKey = (typeof SERVICE_SORT_KEYS)[number];
+
+export class FindServicesQueryDto extends SortedPaginationQueryDto {
+  @IsOptional()
+  @IsIn(SERVICE_SORT_KEYS)
+  sortBy?: ServiceSortKey;
+
   /** Busca parcial, sem diferenciar acentos nem maiúsculas. */
   @IsOptional()
   @IsString()

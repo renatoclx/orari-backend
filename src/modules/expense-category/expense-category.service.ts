@@ -11,6 +11,8 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { CreateExpenseCategoryDto } from "./dto/create-expense-category.dto";
 import { FindExpenseCategoriesQueryDto } from "./dto/find-expense-categories-query.dto";
 import { UpdateExpenseCategoryDto } from "./dto/update-expense-category.dto";
+import { buildOrderBy } from "../../common/sort/build-order-by";
+import { NAME_STATUS_ORDER } from "../../common/sort/common-orders";
 
 /** Categorias com que toda empresa nasce (a migração deu as mesmas às existentes). */
 export const DEFAULT_EXPENSE_CATEGORIES = [
@@ -59,7 +61,14 @@ export class ExpenseCategoryService {
   }
 
   async findAll(
-    { page, limit, name, isActive }: FindExpenseCategoriesQueryDto,
+    {
+      page,
+      limit,
+      name,
+      isActive,
+      sortBy,
+      sortDir,
+    }: FindExpenseCategoriesQueryDto,
     companyId: string,
   ): Promise<PaginatedResult<PublicExpenseCategory>> {
     const where: Prisma.ExpenseCategoryWhereInput = {
@@ -74,7 +83,7 @@ export class ExpenseCategoryService {
       this.prisma.expenseCategory.findMany({
         where,
         omit: omitSearchColumn,
-        orderBy: { name: "asc" },
+        orderBy: buildOrderBy(NAME_STATUS_ORDER, sortBy, sortDir, "name"),
         skip: (page - 1) * limit,
         take: limit,
       }),

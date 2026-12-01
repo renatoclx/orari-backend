@@ -26,7 +26,10 @@ import { CompanyService } from "../company/company.service";
 import { PaymentMethodService } from "../payment-method/payment-method.service";
 import { ServiceService } from "../service/service.service";
 import { CreatePaymentDto } from "./dto/create-payment.dto";
-import { FindPaymentsQueryDto } from "./dto/find-payments-query.dto";
+import {
+  FindPaymentsQueryDto,
+  type PaymentSortKey,
+} from "./dto/find-payments-query.dto";
 import { SummaryPaymentsQueryDto } from "./dto/summary-payments-query.dto";
 import { SettlePaymentsDto } from "./dto/settle-payments.dto";
 import { UpdatePaymentDto } from "./dto/update-payment.dto";
@@ -36,6 +39,8 @@ import {
   mapUniqueViolation,
   saleItemsSelect,
 } from "./payment-rules";
+import { buildOrderBy, type SortDir } from "../../common/sort/build-order-by";
+import { nullsLast } from "../../common/sort/common-orders";
 
 /**
  * O pagamento guarda a própria empresa, porque os de contratação de plano não têm
@@ -58,6 +63,40 @@ const isNotOverdueWhere = (today: Date): Prisma.PaymentWhereInput => ({
     { dueDate: { gte: today } },
   ],
 });
+
+/**
+ * Período de vencimento (pontas incluídas). Com `includeOpen`, entram também
+ * os pendentes atrasados de antes do período e os pendentes sem vencimento:
+ * no padrão do mês, o que precisa ser cobrado não some da tela.
+ */
+const periodWhere = (
+  dueFrom: Date | undefined,
+  dueTo: Date | undefined,
+  includeOpen: boolean | undefined,
+  today: Date,
+): Prisma.PaymentWhereInput => {
+  const inPeriod = { dueDate: { gte: dueFrom, lte: dueTo } };
+  if (!includeOpen) return inPeriod;
+  return {
+    OR: [
+      inPeriod,
+      isOverdueWhere(today),
+      { status: PaymentStatus.PENDING, dueDate: null },
+    ],
+  };
+};
+
+// Ordem por coluna da listagem. Padrão (visão financeira): o que vence
+// primeiro aparece primeiro; sem vencimento ou sem pagamento vai para o fim, e
+// o mais novo desempata.
+const PAYMENT_ORDER: Record<
+  PaymentSortKey,
+  (dir: SortDir) => Prisma.PaymentOrderByWithRelationInput[]
+> = {
+  dueDate: (dir) => [nullsLast("dueDate", dir), { createdAt: "desc" }],
+  amount: (dir) => [{ amount: dir }, nullsLast("dueDate", "asc")],
+  paidAt: (dir) => [nullsLast("paidAt", dir), nullsLast("dueDate", "asc")],
+};
 
 // Aceita o PrismaService ou o cliente de uma transação aberta por outro módulo,
 // para que os pagamentos sejam gravados junto com os agendamentos (tudo ou nada).
@@ -252,6 +291,9 @@ export class PaymentService {
       overdue,
       dueFrom,
       dueTo,
+      includeOpen,
+      sortBy,
+      sortDir,
     }: FindPaymentsQueryDto,
     companyId: string,
   ): Promise<PaginatedResult<PaymentListItem>> {
@@ -270,7 +312,7 @@ export class PaymentService {
       filters.push(overdue ? isOverdueWhere(today) : isNotOverdueWhere(today));
     }
     if (dueFrom || dueTo) {
-      filters.push({ dueDate: { gte: dueFrom, lte: dueTo } });
+      filters.push(periodWhere(dueFrom, dueTo, includeOpen, today));
     }
 
     const where: Prisma.PaymentWhereInput = {
@@ -287,12 +329,7 @@ export class PaymentService {
       this.prisma.payment.findMany({
         where,
         include: withOrigin,
-        // Visão financeira: o que vence primeiro aparece primeiro; sem
-        // vencimento vai para o fim.
-        orderBy: [
-          { dueDate: { sort: "asc", nulls: "last" } },
-          { createdAt: "desc" },
-        ],
+        orderBy: buildOrderBy(PAYMENT_ORDER, sortBy, sortDir, "dueDate"),
         skip: (page - 1) * limit,
         take: limit,
       }),
@@ -314,11 +351,12 @@ export class PaymentService {
    * Só o cliente e o período de vencimento filtram; status e demais filtros da
    * listagem são ignorados, pois os cartões são os próprios status. Com período,
    * os três usam o vencimento nele (inclusive os pagos) e pagamento sem
-   * vencimento fica de fora. Soma e contagem vêm do banco, sem carregar os
-   * pagamentos.
+   * vencimento fica de fora; com `includeOpen`, o atrasado soma todos (também
+   * os de antes do período) e o a vencer inclui o sem vencimento. Soma e
+   * contagem vêm do banco, sem carregar os pagamentos.
    */
   async summary(
-    { clientId, dueFrom, dueTo }: SummaryPaymentsQueryDto,
+    { clientId, dueFrom, dueTo, includeOpen }: SummaryPaymentsQueryDto,
     companyId: string,
   ): Promise<PaymentSummary> {
     const today = await this.todayFor(companyId);
@@ -334,18 +372,20 @@ export class PaymentService {
       base.push(clientWhere(clientId));
     }
     if (hasPeriod) {
-      base.push({ dueDate: { gte: dueFrom, lte: dueTo } });
+      base.push(periodWhere(dueFrom, dueTo, includeOpen, today));
     }
+    // O sem vencimento só fica de fora num período "puro".
+    const withoutDueDate = !hasPeriod || includeOpen === true;
 
     const cards: Prisma.PaymentWhereInput[] = [
       // Atrasado: pendente com vencimento antes de hoje.
       isOverdueWhere(today),
-      // A vencer: pendente de hoje em diante; sem período, também o sem vencimento.
+      // A vencer: pendente de hoje em diante e, fora de um período "puro", o sem vencimento.
       {
         status: PaymentStatus.PENDING,
-        OR: hasPeriod
-          ? [{ dueDate: { gte: today } }]
-          : [{ dueDate: { gte: today } }, { dueDate: null }],
+        OR: withoutDueDate
+          ? [{ dueDate: { gte: today } }, { dueDate: null }]
+          : [{ dueDate: { gte: today } }],
       },
       { status: PaymentStatus.PAID },
     ];

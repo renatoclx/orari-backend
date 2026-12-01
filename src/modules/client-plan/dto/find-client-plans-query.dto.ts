@@ -1,11 +1,24 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { IsIn, IsOptional, IsUUID } from "class-validator";
-import { PaginationQueryDto } from "../../../common/dto/pagination-query.dto";
+import { SortedPaginationQueryDto } from "../../../common/dto/sorted-pagination-query.dto";
+
+/** Colunas pelas quais a listagem de contratações ordena (padrão: cliente). */
+export const CLIENT_PLAN_SORT_KEYS = [
+  "client",
+  "plan",
+  "period",
+  "total",
+] as const;
+export type ClientPlanSortKey = (typeof CLIENT_PLAN_SORT_KEYS)[number];
 
 export const CLIENT_PLAN_STATUSES = ["active", "cancelled", "ended"] as const;
 export type ClientPlanStatus = (typeof CLIENT_PLAN_STATUSES)[number];
 
-export class FindClientPlansQueryDto extends PaginationQueryDto {
+export class FindClientPlansQueryDto extends SortedPaginationQueryDto {
+  @IsOptional()
+  @IsIn(CLIENT_PLAN_SORT_KEYS)
+  sortBy?: ClientPlanSortKey;
+
   @IsOptional()
   @IsUUID()
   clientId?: string;
