@@ -23,9 +23,14 @@ import {
 import { isUniqueConstraintViolation } from "../../prisma/prisma-errors";
 import { PrismaService } from "../../prisma/prisma.service";
 import { CreateCompanyDto } from "./dto/create-company.dto";
-import { FindCompaniesQueryDto } from "./dto/find-companies-query.dto";
+import {
+  FindCompaniesQueryDto,
+  type CompanySortKey,
+} from "./dto/find-companies-query.dto";
 import { UpdateCompanyDto } from "./dto/update-company.dto";
 import { UpdateOwnCompanyDto } from "./dto/update-own-company.dto";
+import { buildOrderBy, type SortDir } from "../../common/sort/build-order-by";
+import { activeFlagFirst, nullsLast } from "../../common/sort/common-orders";
 
 // Pasta das logos dentro do armazenamento de arquivos (servida em /uploads/companies).
 const LOGO_FOLDER = "companies";
@@ -36,6 +41,19 @@ const LOGO_PUBLIC_PREFIX = `/uploads/${LOGO_FOLDER}/`;
  * Escrita é exclusiva do SUPER_ADMIN (garantido por @Roles no controller);
  * os demais tipos só enxergam a própria empresa.
  */
+// Ordem por coluna da listagem (painel SUPER_ADMIN); nome fantasia vazio vai
+// para o fim e o status desempata pela razão social.
+const COMPANY_ORDER: Record<
+  CompanySortKey,
+  (dir: SortDir) => Prisma.CompanyOrderByWithRelationInput[]
+> = {
+  corporateReason: (dir) => [{ corporateReason: dir }],
+  fantasyName: (dir) => [nullsLast("fantasyName", dir)],
+  document: (dir) => [{ document: dir }],
+  subdomain: (dir) => [{ subdomain: dir }],
+  status: (dir) => [activeFlagFirst(dir), { corporateReason: "asc" }],
+};
+
 @Injectable()
 export class CompanyService {
   constructor(
@@ -67,7 +85,7 @@ export class CompanyService {
 
   // Busca todas as empresas e retorna a interface genérica baseada na empresa.
   async findAll(
-    { page, limit, isActive }: FindCompaniesQueryDto,
+    { page, limit, isActive, sortBy, sortDir }: FindCompaniesQueryDto,
     currentUser: AuthenticatedUser,
   ): Promise<PaginatedResult<Company>> {
     // O filtro por status só faz sentido para quem enxerga várias empresas.
@@ -85,7 +103,12 @@ export class CompanyService {
     const [items, total] = await this.prisma.$transaction([
       this.prisma.company.findMany({
         where,
-        orderBy: { createdAt: "desc" },
+        orderBy: buildOrderBy(
+          COMPANY_ORDER,
+          sortBy,
+          sortDir,
+          "corporateReason",
+        ),
         skip: (page - 1) * limit,
         take: limit,
       }),

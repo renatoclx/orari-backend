@@ -26,7 +26,10 @@ import { CompanyService } from "../company/company.service";
 import { PaymentMethodService } from "../payment-method/payment-method.service";
 import { ServiceService } from "../service/service.service";
 import { CreatePaymentDto } from "./dto/create-payment.dto";
-import { FindPaymentsQueryDto } from "./dto/find-payments-query.dto";
+import {
+  FindPaymentsQueryDto,
+  type PaymentSortKey,
+} from "./dto/find-payments-query.dto";
 import { SummaryPaymentsQueryDto } from "./dto/summary-payments-query.dto";
 import { SettlePaymentsDto } from "./dto/settle-payments.dto";
 import { UpdatePaymentDto } from "./dto/update-payment.dto";
@@ -36,6 +39,8 @@ import {
   mapUniqueViolation,
   saleItemsSelect,
 } from "./payment-rules";
+import { buildOrderBy, type SortDir } from "../../common/sort/build-order-by";
+import { nullsLast } from "../../common/sort/common-orders";
 
 /**
  * O pagamento guarda a própria empresa, porque os de contratação de plano não têm
@@ -79,6 +84,18 @@ const periodWhere = (
       { status: PaymentStatus.PENDING, dueDate: null },
     ],
   };
+};
+
+// Ordem por coluna da listagem. Padrão (visão financeira): o que vence
+// primeiro aparece primeiro; sem vencimento ou sem pagamento vai para o fim, e
+// o mais novo desempata.
+const PAYMENT_ORDER: Record<
+  PaymentSortKey,
+  (dir: SortDir) => Prisma.PaymentOrderByWithRelationInput[]
+> = {
+  dueDate: (dir) => [nullsLast("dueDate", dir), { createdAt: "desc" }],
+  amount: (dir) => [{ amount: dir }, nullsLast("dueDate", "asc")],
+  paidAt: (dir) => [nullsLast("paidAt", dir), nullsLast("dueDate", "asc")],
 };
 
 // Aceita o PrismaService ou o cliente de uma transação aberta por outro módulo,
@@ -275,6 +292,8 @@ export class PaymentService {
       dueFrom,
       dueTo,
       includeOpen,
+      sortBy,
+      sortDir,
     }: FindPaymentsQueryDto,
     companyId: string,
   ): Promise<PaginatedResult<PaymentListItem>> {
@@ -310,12 +329,7 @@ export class PaymentService {
       this.prisma.payment.findMany({
         where,
         include: withOrigin,
-        // Visão financeira: o que vence primeiro aparece primeiro; sem
-        // vencimento vai para o fim.
-        orderBy: [
-          { dueDate: { sort: "asc", nulls: "last" } },
-          { createdAt: "desc" },
-        ],
+        orderBy: buildOrderBy(PAYMENT_ORDER, sortBy, sortDir, "dueDate"),
         skip: (page - 1) * limit,
         take: limit,
       }),

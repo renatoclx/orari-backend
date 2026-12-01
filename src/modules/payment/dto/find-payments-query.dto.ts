@@ -1,9 +1,24 @@
 import { Transform, Type } from "class-transformer";
-import { IsBoolean, IsDate, IsEnum, IsOptional, IsUUID } from "class-validator";
+import {
+  IsBoolean,
+  IsDate,
+  IsEnum,
+  IsIn,
+  IsOptional,
+  IsUUID,
+} from "class-validator";
 import { PaymentStatus } from "../../../../generated/prisma/enums";
-import { PaginationQueryDto } from "../../../common/dto/pagination-query.dto";
+import { SortedPaginationQueryDto } from "../../../common/dto/sorted-pagination-query.dto";
 
-export class FindPaymentsQueryDto extends PaginationQueryDto {
+/** Colunas pelas quais a listagem de pagamentos ordena (padrão: vencimento). */
+export const PAYMENT_SORT_KEYS = ["dueDate", "amount", "paidAt"] as const;
+export type PaymentSortKey = (typeof PAYMENT_SORT_KEYS)[number];
+
+export class FindPaymentsQueryDto extends SortedPaginationQueryDto {
+  @IsOptional()
+  @IsIn(PAYMENT_SORT_KEYS)
+  sortBy?: PaymentSortKey;
+
   @IsOptional()
   @IsEnum(PaymentStatus)
   status?: PaymentStatus;

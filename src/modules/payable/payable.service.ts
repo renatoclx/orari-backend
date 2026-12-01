@@ -26,10 +26,13 @@ import type {
 import type {
   PayableFilter,
   PayableListQueryDto,
+  PayableSortKey,
   PayableSummaryQueryDto,
 } from "./dto/payable-query.dto";
 import type { SettlePayablesDto } from "./dto/settle-payables.dto";
 import type { UpdatePayableDto } from "./dto/update-payable.dto";
+import { buildOrderBy, type SortDir } from "../../common/sort/build-order-by";
+import { byNormalizedName, nullsLast } from "../../common/sort/common-orders";
 
 const asDate = (value: string) => new Date(`${value}T00:00:00Z`);
 const day = (date: Date) => date.toISOString().slice(0, 10);
@@ -153,6 +156,21 @@ export interface PayableSummary {
   paid: PayableTotal;
 }
 
+// Ordem por coluna da listagem; o vencimento desempata. Favorecido e
+// categoria pelo nome deles (sem favorecido: fim no A→Z).
+const byDue = { dueDate: "asc" as const };
+const PAYABLE_ORDER: Record<
+  PayableSortKey,
+  (dir: SortDir) => Prisma.PayableOrderByWithRelationInput[]
+> = {
+  dueDate: (dir) => [{ dueDate: dir }, { createdAt: "asc" }],
+  description: (dir) => [{ description: dir }, byDue],
+  payee: (dir) => [{ payee: byNormalizedName(dir) }, byDue],
+  category: (dir) => [{ category: byNormalizedName(dir) }, byDue],
+  amount: (dir) => [{ amount: dir }, byDue],
+  paidAt: (dir) => [nullsLast("paidAt", dir), byDue],
+};
+
 const itemSelect = {
   id: true,
   description: true,
@@ -266,7 +284,14 @@ export class PayableService {
   }
 
   async list(
-    { page, limit, status = "pending", ...query }: PayableListQueryDto,
+    {
+      page,
+      limit,
+      status = "pending",
+      sortBy,
+      sortDir,
+      ...query
+    }: PayableListQueryDto,
     companyId: string,
     now = new Date(),
   ): Promise<PaginatedResult<PayableItem>> {
@@ -279,9 +304,11 @@ export class PayableService {
       this.prisma.payable.findMany({
         where,
         select: itemSelect,
-        // As pagas, da mais recente; as demais, do vencimento mais próximo.
-        orderBy:
-          status === "paid"
+        // Coluna escolhida no cabeçalho; sem ela, as pagas da mais recente e
+        // as demais do vencimento mais próximo.
+        orderBy: sortBy
+          ? buildOrderBy(PAYABLE_ORDER, sortBy, sortDir, "dueDate")
+          : status === "paid"
             ? [{ paidAt: "desc" }, { createdAt: "desc" }]
             : [{ dueDate: "asc" }, { createdAt: "asc" }],
         skip: (page - 1) * limit,

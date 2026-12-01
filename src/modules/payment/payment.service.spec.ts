@@ -439,6 +439,24 @@ describe("PaymentService", () => {
           orderBy: [
             { dueDate: { sort: "asc", nulls: "last" } },
             { createdAt: "desc" },
+            { id: "asc" },
+          ],
+        }),
+      );
+    });
+
+    it("deve ordenar pelo valor pedido, desempatando pelo vencimento", async () => {
+      await paymentService.findAll(
+        { page: 1, limit: 10, sortBy: "amount", sortDir: "desc" },
+        COMPANY_ID,
+      );
+
+      expect(prismaMock.payment.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderBy: [
+            { amount: "desc" },
+            { dueDate: { sort: "asc", nulls: "last" } },
+            { id: "desc" },
           ],
         }),
       );

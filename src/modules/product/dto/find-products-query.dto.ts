@@ -1,14 +1,30 @@
 import { Transform } from "class-transformer";
 import {
   IsBoolean,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
 } from "class-validator";
-import { PaginationQueryDto } from "../../../common/dto/pagination-query.dto";
+import { SortedPaginationQueryDto } from "../../../common/dto/sorted-pagination-query.dto";
 
-export class FindProductsQueryDto extends PaginationQueryDto {
+/** Colunas pelas quais a listagem de produtos ordena (padrão: nome). */
+export const PRODUCT_SORT_KEYS = [
+  "name",
+  "category",
+  "salePrice",
+  "margin",
+  "stock",
+  "status",
+] as const;
+export type ProductSortKey = (typeof PRODUCT_SORT_KEYS)[number];
+
+export class FindProductsQueryDto extends SortedPaginationQueryDto {
+  @IsOptional()
+  @IsIn(PRODUCT_SORT_KEYS)
+  sortBy?: ProductSortKey;
+
   /** Busca parcial pelo nome ou pelo SKU, sem diferenciar acentos nem maiúsculas. */
   @IsOptional()
   @IsString()

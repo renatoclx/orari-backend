@@ -6,6 +6,8 @@ import {
 } from "@nestjs/common";
 import { People, Prisma } from "../../../generated/prisma/client";
 import { ContactType, PeopleType } from "../../../generated/prisma/enums";
+import { buildOrderBy, type SortDir } from "../../common/sort/build-order-by";
+import { NAME_STATUS_ORDER, nullsLast } from "../../common/sort/common-orders";
 import { PaginatedResult } from "../../common/interfaces/paginated-result.interface";
 import { isUniqueConstraintViolation } from "../../prisma/prisma-errors";
 import { normalizeForSearch } from "../../common/text/normalize-for-search";
@@ -15,7 +17,10 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { CityService } from "../city/city.service";
 import { PlanLimitService } from "../company-access/plan-limit.service";
 import { CreatePeopleDto } from "./dto/create-people.dto";
-import { FindPeopleQueryDto } from "./dto/find-people-query.dto";
+import {
+  FindPeopleQueryDto,
+  type PeopleSortKey,
+} from "./dto/find-people-query.dto";
 import { PeopleAddressDto } from "./dto/people-address.dto";
 import { PeopleContactDto } from "./dto/people-contact.dto";
 import { UpdatePeopleDto } from "./dto/update-people.dto";
@@ -27,6 +32,18 @@ const omitSearchColumn = { normalizedName: true } as const;
 
 // Pasta das fotos dentro do armazenamento de arquivos.
 const PHOTO_FOLDER = "people";
+
+// Ordem por coluna da listagem; vazios sempre no fim e o status desempata
+// pelo nome (ver common-orders).
+const PEOPLE_ORDER: Record<
+  PeopleSortKey,
+  (dir: SortDir) => Prisma.PeopleOrderByWithRelationInput[]
+> = {
+  ...NAME_STATUS_ORDER,
+  document: (dir) => [nullsLast("document", dir)],
+  birthDate: (dir) => [nullsLast("birthDate", dir)],
+  profession: (dir) => [nullsLast("profession", dir)],
+};
 
 // Só o contato/endereço marcado como principal acompanha a pessoa.
 const principalOnly = { isPrincipal: true, deletedAt: null } as const;
@@ -197,7 +214,16 @@ export class PeopleService {
   }
 
   async findAll(
-    { page, limit, name, document, type, isActive }: FindPeopleQueryDto,
+    {
+      page,
+      limit,
+      name,
+      document,
+      type,
+      isActive,
+      sortBy,
+      sortDir,
+    }: FindPeopleQueryDto,
     companyId: string,
   ): Promise<PaginatedResult<PeopleListItem>> {
     // Sem filtro de status, inclui as inativas: o status é derivado do deletedAt,
@@ -223,7 +249,7 @@ export class PeopleService {
           // Categoria principal do fornecedor (coluna da listagem de fornecedores).
           expenseCategory: { select: { id: true, name: true } },
         },
-        orderBy: { createdAt: "desc" },
+        orderBy: buildOrderBy(PEOPLE_ORDER, sortBy, sortDir, "name"),
         skip: (page - 1) * limit,
         take: limit,
       }),

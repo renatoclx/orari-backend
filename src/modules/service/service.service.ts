@@ -11,8 +11,16 @@ import { normalizeForSearch } from "../../common/text/normalize-for-search";
 import { isUniqueConstraintViolation } from "../../prisma/prisma-errors";
 import { PrismaService } from "../../prisma/prisma.service";
 import { CreateServiceDto } from "./dto/create-service.dto";
-import { FindServicesQueryDto } from "./dto/find-services-query.dto";
+import {
+  FindServicesQueryDto,
+  type ServiceSortKey,
+} from "./dto/find-services-query.dto";
 import { UpdateServiceDto } from "./dto/update-service.dto";
+import { buildOrderBy, type SortDir } from "../../common/sort/build-order-by";
+import {
+  NAME_ACTIVE_FLAG_ORDER,
+  nullsLast,
+} from "../../common/sort/common-orders";
 
 export type PublicService = Omit<Service, "normalizedName">;
 
@@ -86,6 +94,17 @@ export function commissionSinceFor(
  * comportam como inexistentes (404). O nome é único entre os serviços não
  * excluídos da mesma empresa.
  */
+// Ordem por coluna da listagem; preço vazio vai para o fim e o status
+// (isActive) desempata pelo nome.
+const SERVICE_ORDER: Record<
+  ServiceSortKey,
+  (dir: SortDir) => Prisma.ServiceOrderByWithRelationInput[]
+> = {
+  ...NAME_ACTIVE_FLAG_ORDER,
+  price: (dir) => [nullsLast("price", dir)],
+  duration: (dir) => [{ duration: dir }],
+};
+
 @Injectable()
 export class ServiceService {
   constructor(private readonly prisma: PrismaService) {}
@@ -112,7 +131,7 @@ export class ServiceService {
   }
 
   async findAll(
-    { page, limit, name, isActive }: FindServicesQueryDto,
+    { page, limit, name, isActive, sortBy, sortDir }: FindServicesQueryDto,
     companyId: string,
   ): Promise<PaginatedResult<PublicService>> {
     const where: Prisma.ServiceWhereInput = {
@@ -126,7 +145,7 @@ export class ServiceService {
       this.prisma.service.findMany({
         where,
         omit: omitSearchColumn,
-        orderBy: { name: "asc" },
+        orderBy: buildOrderBy(SERVICE_ORDER, sortBy, sortDir, "name"),
         skip: (page - 1) * limit,
         take: limit,
       }),

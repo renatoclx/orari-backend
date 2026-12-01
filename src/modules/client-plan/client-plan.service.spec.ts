@@ -574,7 +574,7 @@ describe("ClientPlanService", () => {
       expect(result.recurringAppointments[0].service.name).toBe("Corte");
     });
 
-    it("deve ordenar da contratação mais recente para a mais antiga e não buscar o fuso sem filtro", async () => {
+    it("deve ordenar pelo cliente A→Z, a mais recente primeiro, e não buscar o fuso sem filtro", async () => {
       prismaMock.clientPlan.findMany.mockResolvedValue([]);
       prismaMock.clientPlan.count.mockResolvedValue(0);
 
@@ -582,7 +582,11 @@ describe("ClientPlanService", () => {
 
       expect(prismaMock.clientPlan.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          orderBy: [
+            { client: { normalizedName: "asc" } },
+            { startDate: "desc" },
+            { id: "asc" },
+          ],
         }),
       );
       expect(companyServiceMock.getTimeZone).not.toHaveBeenCalled();

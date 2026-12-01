@@ -261,7 +261,7 @@ describe("ClassGroupService", () => {
       prismaMock.classGroup.count.mockResolvedValue(1);
     });
 
-    it("lista da empresa, da mais recente para a mais antiga, com os filtros", async () => {
+    it("lista da empresa, por nome (sem nome no fim), com os filtros", async () => {
       const result = await service.findAll(
         {
           page: 2,
@@ -284,7 +284,10 @@ describe("ClassGroupService", () => {
             normalizedName: { contains: "pilates" },
             createdAt: undefined,
           },
-          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          orderBy: [
+            { normalizedName: { sort: "asc", nulls: "last" } },
+            { id: "asc" },
+          ],
           skip: 10,
           take: 10,
         }),

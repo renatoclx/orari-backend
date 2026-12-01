@@ -11,10 +11,15 @@ import { isUniqueConstraintViolation } from "../../prisma/prisma-errors";
 import { PrismaService } from "../../prisma/prisma.service";
 import { ServiceService } from "../service/service.service";
 import { CreatePlanDto } from "./dto/create-plan.dto";
-import { FindPlansQueryDto } from "./dto/find-plans-query.dto";
+import {
+  FindPlansQueryDto,
+  type PlanSortKey,
+} from "./dto/find-plans-query.dto";
 import { PlanPeriodDto } from "./dto/plan-period.dto";
 import { PlanServiceItemDto } from "./dto/plan-service-item.dto";
 import { UpdatePlanDto } from "./dto/update-plan.dto";
+import { buildOrderBy, type SortDir } from "../../common/sort/build-order-by";
+import { NAME_ACTIVE_FLAG_ORDER } from "../../common/sort/common-orders";
 
 // Serviços e períodos vêm junto com o plano; a coluna de busca fica de fora.
 const withDetails = {
@@ -61,6 +66,15 @@ export type PlanResponse = Omit<PlanWithDetails, "items"> & {
  *
  * Não existe exclusão: o plano é desativado por isActive.
  */
+// Ordem por coluna da listagem; o status (isActive) desempata pelo nome.
+const PLAN_ORDER: Record<
+  PlanSortKey,
+  (dir: SortDir) => Prisma.PlanOrderByWithRelationInput[]
+> = {
+  ...NAME_ACTIVE_FLAG_ORDER,
+  monthlyPrice: (dir) => [{ monthlyPrice: dir }],
+};
+
 @Injectable()
 export class PlanService {
   constructor(
@@ -93,7 +107,7 @@ export class PlanService {
   }
 
   async findAll(
-    { page, limit, name, isActive }: FindPlansQueryDto,
+    { page, limit, name, isActive, sortBy, sortDir }: FindPlansQueryDto,
     companyId: string,
   ): Promise<PaginatedResult<PlanResponse>> {
     const where: Prisma.PlanWhereInput = {
@@ -106,7 +120,7 @@ export class PlanService {
       this.prisma.plan.findMany({
         where,
         ...withDetails,
-        orderBy: { name: "asc" },
+        orderBy: buildOrderBy(PLAN_ORDER, sortBy, sortDir, "name"),
         skip: (page - 1) * limit,
         take: limit,
       }),

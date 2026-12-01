@@ -26,9 +26,18 @@ import { PeopleService } from "../people/people.service";
 import { ServiceService } from "../service/service.service";
 import { ClassGroupDayDto } from "./dto/class-group-day.dto";
 import { CreateClassGroupDto } from "./dto/create-class-group.dto";
-import { FindClassGroupsQueryDto } from "./dto/find-class-groups-query.dto";
+import {
+  FindClassGroupsQueryDto,
+  type ClassGroupSortKey,
+} from "./dto/find-class-groups-query.dto";
 import { UpdateClassGroupDto } from "./dto/update-class-group.dto";
 import { formatZonedDateTime, WEEK_DAY_LABEL } from "./class-group-schedule";
+import { buildOrderBy, type SortDir } from "../../common/sort/build-order-by";
+import {
+  activeFlagFirst,
+  byNormalizedName,
+  nullsLast,
+} from "../../common/sort/common-orders";
 
 // Serviço, profissional e dias vêm junto com a turma; a coluna de busca fica de fora.
 const withDetails = {
@@ -100,6 +109,24 @@ interface WeeklySlot {
  * Serviço, profissional e dias não mudam depois do cadastro. Não há exclusão: a
  * turma é inativada e pode ser reativada.
  */
+// Ordem por coluna da listagem. O nome da turma é opcional: sem nome vai para
+// o fim; serviço e profissional pelo nome deles; o status (isActive) e as
+// demais desempatam pelo nome.
+const groupName = (dir: SortDir) => nullsLast("normalizedName", dir);
+const CLASS_GROUP_ORDER: Record<
+  ClassGroupSortKey,
+  (dir: SortDir) => Prisma.ClassGroupOrderByWithRelationInput[]
+> = {
+  name: (dir) => [groupName(dir)],
+  service: (dir) => [{ service: byNormalizedName(dir) }, groupName("asc")],
+  professional: (dir) => [
+    { professional: byNormalizedName(dir) },
+    groupName("asc"),
+  ],
+  capacity: (dir) => [{ capacity: dir }, groupName("asc")],
+  status: (dir) => [activeFlagFirst(dir), groupName("asc")],
+};
+
 @Injectable()
 export class ClassGroupService {
   constructor(
@@ -154,6 +181,8 @@ export class ClassGroupService {
       professionalId,
       from,
       to,
+      sortBy,
+      sortDir,
     }: FindClassGroupsQueryDto,
     companyId: string,
   ): Promise<PaginatedResult<ClassGroupResponse>> {
@@ -170,8 +199,7 @@ export class ClassGroupService {
       this.prisma.classGroup.findMany({
         where,
         ...withDetails,
-        // Da mais recente para a mais antiga; o id desempata para a paginação não repetir registros.
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        orderBy: buildOrderBy(CLASS_GROUP_ORDER, sortBy, sortDir, "name"),
         skip: (page - 1) * limit,
         take: limit,
       }),

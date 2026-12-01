@@ -17,9 +17,17 @@ import { PeopleService } from "../people/people.service";
 import { ProductCategoryService } from "../product-category/product-category.service";
 import { recordInitialStock } from "../stock/initial-stock";
 import { CreateProductDto } from "./dto/create-product.dto";
-import { FindProductsQueryDto } from "./dto/find-products-query.dto";
+import {
+  FindProductsQueryDto,
+  type ProductSortKey,
+} from "./dto/find-products-query.dto";
 import { UpdateProductDto } from "./dto/update-product.dto";
 import { profitMarginOf } from "./product-pricing";
+import { buildOrderBy, type SortDir } from "../../common/sort/build-order-by";
+import {
+  byNormalizedName,
+  NAME_ACTIVE_FLAG_ORDER,
+} from "../../common/sort/common-orders";
 
 const PHOTO_FOLDER = "products";
 
@@ -49,6 +57,22 @@ interface PricesAndStock {
  * inexistentes (404). A margem de lucro é calculada aqui, a cada mudança de
  * preço, e nunca vem do payload.
  */
+// Ordem por coluna da listagem; categoria pelo nome dela e o status (isActive)
+// desempata pelo nome.
+const PRODUCT_ORDER: Record<
+  ProductSortKey,
+  (dir: SortDir) => Prisma.ProductOrderByWithRelationInput[]
+> = {
+  ...NAME_ACTIVE_FLAG_ORDER,
+  category: (dir) => [
+    { category: byNormalizedName(dir) },
+    byNormalizedName("asc"),
+  ],
+  salePrice: (dir) => [{ salePrice: dir }],
+  margin: (dir) => [{ profitMargin: dir }],
+  stock: (dir) => [{ currentStock: dir }],
+};
+
 @Injectable()
 export class ProductService {
   constructor(
@@ -109,6 +133,8 @@ export class ProductService {
       supplierId,
       isActive,
       lowStock,
+      sortBy,
+      sortDir,
     }: FindProductsQueryDto,
     companyId: string,
   ): Promise<PaginatedResult<ProductResponse>> {
@@ -135,8 +161,7 @@ export class ProductService {
       this.prisma.product.findMany({
         where,
         ...withDetails,
-        // O id desempata nomes iguais na paginação.
-        orderBy: [{ name: "asc" }, { id: "asc" }],
+        orderBy: buildOrderBy(PRODUCT_ORDER, sortBy, sortDir, "name"),
         skip: (page - 1) * limit,
         take: limit,
       }),

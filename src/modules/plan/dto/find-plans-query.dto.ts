@@ -1,8 +1,22 @@
 import { Transform } from "class-transformer";
-import { IsBoolean, IsNotEmpty, IsOptional, IsString } from "class-validator";
-import { PaginationQueryDto } from "../../../common/dto/pagination-query.dto";
+import {
+  IsBoolean,
+  IsIn,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+} from "class-validator";
+import { SortedPaginationQueryDto } from "../../../common/dto/sorted-pagination-query.dto";
 
-export class FindPlansQueryDto extends PaginationQueryDto {
+/** Colunas pelas quais a listagem de planos ordena (padrão: nome). */
+export const PLAN_SORT_KEYS = ["name", "monthlyPrice", "status"] as const;
+export type PlanSortKey = (typeof PLAN_SORT_KEYS)[number];
+
+export class FindPlansQueryDto extends SortedPaginationQueryDto {
+  @IsOptional()
+  @IsIn(PLAN_SORT_KEYS)
+  sortBy?: PlanSortKey;
+
   /** Busca parcial, sem diferenciar acentos nem maiúsculas. */
   @IsOptional()
   @IsString()

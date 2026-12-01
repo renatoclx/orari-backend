@@ -1,8 +1,9 @@
 import { Transform } from "class-transformer";
 import { IsBoolean, IsNotEmpty, IsOptional, IsString } from "class-validator";
-import { PaginationQueryDto } from "../../../common/dto/pagination-query.dto";
+import { NameStatusSortedQueryDto } from "../../../common/dto/sorted-pagination-query.dto";
 
-export class FindProductCategoriesQueryDto extends PaginationQueryDto {
+// Ordena por nome (padrão) ou status: sortBy/sortDir vêm da classe base.
+export class FindProductCategoriesQueryDto extends NameStatusSortedQueryDto {
   /** Busca parcial, sem diferenciar acentos nem maiúsculas. */
   @IsOptional()
   @IsString()

@@ -6,6 +6,7 @@ import {
   PeopleType,
 } from "../../../generated/prisma/enums";
 import { Decimal } from "../../../generated/prisma/internal/prismaNamespace";
+import type { Prisma } from "../../../generated/prisma/client";
 import type { PaginatedResult } from "../../common/interfaces/paginated-result.interface";
 import { periodOf } from "../../common/time/report-period";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -22,8 +23,11 @@ import {
 } from "./commission.calculations";
 import type {
   CommissionListQueryDto,
+  CommissionSortKey,
   CommissionSummaryQueryDto,
 } from "./dto/commission-query.dto";
+import { buildOrderBy, type SortDir } from "../../common/sort/build-order-by";
+import { byNormalizedName } from "../../common/sort/common-orders";
 
 /** Totais de um grupo de comissões (valores em texto, duas casas). */
 export interface CommissionTotals {
@@ -110,6 +114,22 @@ const BATCH = 500;
  * atendimento concluído de serviço com comissão, só dos que terminaram depois
  * de a comissão passar a valer no serviço (`commissionSince`).
  */
+// Ordem por coluna da lista; o atendimento mais recente desempata.
+const latest = { appointment: { startAt: "desc" as const } };
+const COMMISSION_ORDER: Record<
+  CommissionSortKey,
+  (dir: SortDir) => Prisma.CommissionOrderByWithRelationInput[]
+> = {
+  date: (dir) => [{ appointment: { startAt: dir } }],
+  client: (dir) => [{ appointment: { client: byNormalizedName(dir) } }, latest],
+  service: (dir) => [
+    { appointment: { service: byNormalizedName(dir) } },
+    latest,
+  ],
+  base: (dir) => [{ baseAmount: dir }, latest],
+  amount: (dir) => [{ amount: dir }, latest],
+};
+
 @Injectable()
 export class CommissionService {
   constructor(
@@ -193,7 +213,7 @@ export class CommissionService {
 
   /** Atendimento a atendimento, do mais recente para o mais antigo. */
   async list(
-    { page, limit, ...query }: CommissionListQueryDto,
+    { page, limit, sortBy, sortDir, ...query }: CommissionListQueryDto,
     companyId: string,
     now = new Date(),
   ): Promise<PaginatedResult<CommissionItem>> {
@@ -202,7 +222,10 @@ export class CommissionService {
       this.prisma.commission.findMany({
         where,
         select: commissionSelect,
-        orderBy: [{ appointment: { startAt: "desc" } }, { id: "asc" }],
+        // Coluna escolhida no cabeçalho; sem ela, o atendimento mais recente.
+        orderBy: sortBy
+          ? buildOrderBy(COMMISSION_ORDER, sortBy, sortDir, "date")
+          : [{ appointment: { startAt: "desc" } }, { id: "asc" }],
         skip: (page - 1) * limit,
         take: limit,
       }),
