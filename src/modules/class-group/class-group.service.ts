@@ -38,6 +38,7 @@ import {
   byNormalizedName,
   nullsLast,
 } from "../../common/sort/common-orders";
+import { isForeignKeyViolation } from "../../prisma/prisma-errors";
 
 // Serviço, profissional e dias vêm junto com a turma; a coluna de busca fica de fora.
 const withDetails = {
@@ -51,6 +52,8 @@ const withDetails = {
       select: { weekDay: true, startTime: true },
       orderBy: [{ weekDay: "asc" }, { startTime: "asc" }],
     },
+    // Vínculos que impedem a exclusão (ver remove).
+    _count: { select: { sessions: true, recurringAppointments: true } },
   },
 } satisfies Prisma.ClassGroupDefaultArgs;
 
@@ -63,9 +66,17 @@ export interface ClassGroupDayResponse {
   endTime: string;
 }
 
-export type ClassGroupResponse = Omit<ClassGroupWithDetails, "days"> & {
+export type ClassGroupResponse = Omit<
+  ClassGroupWithDetails,
+  "days" | "_count"
+> & {
   days: ClassGroupDayResponse[];
+  /** Inativa e sem sessões nem alunos fixos: pode ser excluída. */
+  deletable: boolean;
 };
+
+const LINKED_CLASS_GROUP =
+  "A turma tem alunos ou sessões registradas: ela pode ficar inativa, mas não pode ser excluída";
 
 /**
  * Recorrências (avulsas ou de plano) encaixadas na turma: os alunos fixos.
@@ -353,6 +364,37 @@ export class ClassGroupService {
     });
   }
 
+  /**
+   * Exclusão definitiva (business-rules/turmas.md): só da turma inativa que
+   * nunca teve aluno, ou seja, sem sessões nem recorrências. Os dias saem junto
+   * (cascade). A conferência e a exclusão vão na mesma transação; se um aluno
+   * entrar no meio, a chave estrangeira barra e a resposta também é 409.
+   */
+  async remove(id: string, companyId: string): Promise<void> {
+    const classGroup = await this.findInCompany(id, companyId);
+    if (classGroup.isActive) {
+      throw new ConflictException("Inative a turma antes de excluí-la");
+    }
+
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const [sessions, members] = await Promise.all([
+          tx.classSession.count({ where: { classGroupId: id } }),
+          tx.recurringAppointment.count({ where: { classGroupId: id } }),
+        ]);
+        if (sessions + members > 0) {
+          throw new ConflictException(LINKED_CLASS_GROUP);
+        }
+        await tx.classGroup.delete({ where: { id } });
+      });
+    } catch (error) {
+      if (isForeignKeyViolation(error)) {
+        throw new ConflictException(LINKED_CLASS_GROUP);
+      }
+      throw error;
+    }
+  }
+
   private async findInCompany(
     id: string,
     companyId: string,
@@ -561,11 +603,15 @@ export class ClassGroupService {
   }
 
   private toResponse(classGroup: ClassGroupWithDetails): ClassGroupResponse {
-    const { days, ...rest } = classGroup;
+    const { days, _count, ...rest } = classGroup;
     const { duration } = classGroup.service;
 
     return {
       ...rest,
+      deletable:
+        !classGroup.isActive &&
+        _count.sessions === 0 &&
+        _count.recurringAppointments === 0,
       days: days.map((day) => {
         const start = minutesOf(formatTimeOfDay(day.startTime));
         return {

@@ -6,6 +6,7 @@ import {
 import { Test, TestingModule } from "@nestjs/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COMPANY_ID } from "../../../test/fixtures/authenticated-users";
+import { Prisma } from "../../../generated/prisma/client";
 import { parseTimeOfDay } from "../../common/time/time-of-day";
 import { PrismaService } from "../../prisma/prisma.service";
 import { BusinessHourService } from "../business-hour/business-hour.service";
@@ -35,10 +36,11 @@ describe("ClassGroupService", () => {
       findFirst: vi.fn(),
       count: vi.fn(),
       update: vi.fn(),
+      delete: vi.fn(),
     },
-    classSession: { updateMany: vi.fn() },
+    classSession: { updateMany: vi.fn(), count: vi.fn() },
     appointment: { groupBy: vi.fn() },
-    recurringAppointment: { findMany: vi.fn() },
+    recurringAppointment: { findMany: vi.fn(), count: vi.fn() },
   };
   const serviceServiceMock = { findActive: vi.fn() };
   const peopleServiceMock = { findOne: vi.fn() };
@@ -75,6 +77,7 @@ describe("ClassGroupService", () => {
       { weekDay: "MONDAY", startTime: parseTimeOfDay("08:00") },
       { weekDay: "WEDNESDAY", startTime: parseTimeOfDay("08:00") },
     ],
+    _count: { sessions: 0, recurringAppointments: 0 },
   };
 
   beforeEach(async () => {
@@ -353,6 +356,103 @@ describe("ClassGroupService", () => {
       expect(prismaMock.classGroup.findFirst).toHaveBeenCalledWith(
         containing({ where: { id: "class-1", companyId: COMPANY_ID } }),
       );
+    });
+  });
+
+  describe("deletable", () => {
+    it("só a turma inativa sem sessões nem alunos fixos pode ser excluída", async () => {
+      const cases = [
+        [{ isActive: false }, true],
+        [{ isActive: true }, false],
+        [
+          {
+            isActive: false,
+            _count: { sessions: 1, recurringAppointments: 0 },
+          },
+          false,
+        ],
+        [
+          {
+            isActive: false,
+            _count: { sessions: 0, recurringAppointments: 2 },
+          },
+          false,
+        ],
+      ] as const;
+      for (const [changes, deletable] of cases) {
+        prismaMock.classGroup.findFirst.mockResolvedValueOnce({
+          ...stored,
+          ...changes,
+        });
+        const result = await service.findOne("class-1", COMPANY_ID);
+        expect(result.deletable).toBe(deletable);
+        expect(result).not.toHaveProperty("_count");
+      }
+    });
+  });
+
+  describe("remove", () => {
+    const inactive = { ...stored, isActive: false };
+
+    beforeEach(() => {
+      prismaMock.classSession.count.mockResolvedValue(0);
+      prismaMock.recurringAppointment.count.mockResolvedValue(0);
+    });
+
+    it("exclui a turma inativa sem vínculos", async () => {
+      prismaMock.classGroup.findFirst.mockResolvedValue(inactive);
+
+      await service.remove("class-1", COMPANY_ID);
+
+      expect(prismaMock.classGroup.delete).toHaveBeenCalledWith({
+        where: { id: "class-1" },
+      });
+    });
+
+    it("turma de outra empresa responde 404", async () => {
+      prismaMock.classGroup.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.remove("class-1", COMPANY_ID),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(prismaMock.classGroup.delete).not.toHaveBeenCalled();
+    });
+
+    it("turma ativa responde 409: precisa ser inativada antes", async () => {
+      prismaMock.classGroup.findFirst.mockResolvedValue(stored);
+
+      await expect(service.remove("class-1", COMPANY_ID)).rejects.toThrow(
+        "Inative a turma antes de excluí-la",
+      );
+      expect(prismaMock.classGroup.delete).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["sessões", 1, 0],
+      ["alunos fixos", 0, 1],
+    ])("turma com %s responde 409", async (_, sessions, members) => {
+      prismaMock.classGroup.findFirst.mockResolvedValue(inactive);
+      prismaMock.classSession.count.mockResolvedValue(sessions);
+      prismaMock.recurringAppointment.count.mockResolvedValue(members);
+
+      await expect(
+        service.remove("class-1", COMPANY_ID),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(prismaMock.classGroup.delete).not.toHaveBeenCalled();
+    });
+
+    it("aluno que entra no meio (chave estrangeira) também responde 409", async () => {
+      prismaMock.classGroup.findFirst.mockResolvedValue(inactive);
+      prismaMock.classGroup.delete.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError("fk", {
+          code: "P2003",
+          clientVersion: "test",
+        }),
+      );
+
+      await expect(
+        service.remove("class-1", COMPANY_ID),
+      ).rejects.toBeInstanceOf(ConflictException);
     });
   });
 

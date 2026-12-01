@@ -1,7 +1,9 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -77,6 +79,16 @@ export class ClassGroupController {
     @CurrentUser() currentUser: AuthenticatedUser,
   ) {
     return this.classGroupService.update(id, dto, currentUser.companyId);
+  }
+
+  // Exclusão definitiva: só da turma inativa sem alunos nem sessões (409).
+  @Delete(":id")
+  @HttpCode(204)
+  remove(
+    @Param("id", ParseUUIDPipe) id: string,
+    @CurrentUser() currentUser: AuthenticatedUser,
+  ) {
+    return this.classGroupService.remove(id, currentUser.companyId);
   }
 
   // Encaixe avulso de um ou mais alunos, tudo ou nada: o horário escolhe a sessão
