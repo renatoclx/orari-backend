@@ -61,4 +61,18 @@ export class FindPaymentsQueryDto extends PaginationQueryDto {
   @Type(() => Date)
   @IsDate()
   dueTo?: Date;
+
+  /**
+   * Com período: inclui também os atrasados de antes dele e os pendentes sem
+   * vencimento, para nada que precisa ser cobrado sumir da tela (padrão do mês
+   * em Contas a receber). Sem período, não muda nada.
+   */
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => {
+    if (value === "true") return true;
+    if (value === "false") return false;
+    return value;
+  })
+  @IsBoolean()
+  includeOpen?: boolean;
 }

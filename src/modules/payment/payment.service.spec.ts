@@ -518,6 +518,35 @@ describe("PaymentService", () => {
       ]);
     });
 
+    it("deve incluir atrasados anteriores e sem vencimento com includeOpen", async () => {
+      const dueFrom = new Date("2026-10-01");
+      const dueTo = new Date("2026-10-31");
+
+      await paymentService.findAll(
+        { page: 1, limit: 10, dueFrom, dueTo, includeOpen: true },
+        COMPANY_ID,
+      );
+
+      expect(whereOf().AND).toEqual([
+        {
+          OR: [
+            { dueDate: { gte: dueFrom, lte: dueTo } },
+            { status: "PENDING", dueDate: { lt: today } },
+            { status: "PENDING", dueDate: null },
+          ],
+        },
+      ]);
+    });
+
+    it("deve ignorar includeOpen sem período", async () => {
+      await paymentService.findAll(
+        { page: 1, limit: 10, includeOpen: true },
+        COMPANY_ID,
+      );
+
+      expect(whereOf().AND).toEqual([]);
+    });
+
     it("deve marcar isOverdue em cada pagamento", async () => {
       prismaMock.payment.findMany.mockResolvedValue([
         { ...payment, status: "PENDING", dueDate: new Date("2026-10-09") },
@@ -1204,6 +1233,33 @@ describe("PaymentService", () => {
       expect(whereOfCard(1).AND).toContainEqual({
         status: "PENDING",
         OR: [{ dueDate: { gte: today } }],
+      });
+    });
+
+    it("deve somar todos os atrasados e o sem vencimento com includeOpen", async () => {
+      const dueFrom = new Date("2026-10-01");
+      const dueTo = new Date("2026-10-31");
+
+      await paymentService.summary(
+        { dueFrom, dueTo, includeOpen: true },
+        COMPANY_ID,
+      );
+
+      // O período aberto entra na base dos três cartões; somado ao cartão,
+      // o atrasado fica com todos e o pago só com os do período.
+      const openPeriod = {
+        OR: [
+          { dueDate: { gte: dueFrom, lte: dueTo } },
+          { status: "PENDING", dueDate: { lt: today } },
+          { status: "PENDING", dueDate: null },
+        ],
+      };
+      for (const index of [0, 1, 2]) {
+        expect(whereOfCard(index).AND).toContainEqual(openPeriod);
+      }
+      expect(whereOfCard(1).AND).toContainEqual({
+        status: "PENDING",
+        OR: [{ dueDate: { gte: today } }, { dueDate: null }],
       });
     });
 
