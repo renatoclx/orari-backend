@@ -165,59 +165,107 @@ export class RecurringAppointmentService {
     this.events.emit(event, payload);
   }
 
+  /**
+   * Cria a recorrência avulsa e as das outras turmas do mesmo serviço, quando
+   * houver (`otherClassGroups`): uma recorrência por turma, com o mesmo
+   * cliente, serviço, período e observação. Devolve a da turma principal.
+   */
   async create(
     dto: CreateRecurringAppointmentDto,
     companyId: string,
   ): Promise<RecurringAppointmentResponse> {
-    await this.ensureParticipants(dto.clientId, dto.professionalId, companyId);
+    const { otherClassGroups = [], ...main } = dto;
+    // Uma agenda por turma: a principal e as outras, cada uma com o profissional dela.
+    const schedules = [
+      {
+        professionalId: main.professionalId,
+        classGroupId: main.classGroupId,
+        days: main.days,
+      },
+      ...otherClassGroups,
+    ];
+    this.ensureOtherClassGroups(main.classGroupId, otherClassGroups);
+
+    for (const schedule of schedules) {
+      await this.ensureParticipants(
+        main.clientId,
+        schedule.professionalId,
+        companyId,
+      );
+    }
     // O serviço precisa ser buscado antes de validar os dias: a duração dele
     // é o que define quantos minutos cada dia precisa reservar.
     const service = await this.serviceService.findActive(
-      dto.serviceId,
+      main.serviceId,
       companyId,
     );
     // O valor de cada agendamento é o preço vigente do serviço.
     const price = this.ensureServiceHasPrice(service.price);
     // Valida o período antes de gravar: a data final não pode vir antes da inicial.
-    this.ensurePeriodIsValid(dto.startDate, dto.endDate);
-    this.ensureDaysAreValid(dto.days, service.duration);
-    if (dto.classGroupId) {
-      await this.classSessionService.ensureRecurrenceFitsClassGroup(
-        dto.classGroupId,
-        dto,
-        companyId,
-      );
+    this.ensurePeriodIsValid(main.startDate, main.endDate);
+    for (const schedule of schedules) {
+      this.ensureDaysAreValid(schedule.days, service.duration);
+      if (schedule.classGroupId) {
+        await this.classSessionService.ensureRecurrenceFitsClassGroup(
+          schedule.classGroupId,
+          { ...schedule, serviceId: main.serviceId },
+          companyId,
+        );
+      }
     }
 
     const timeZone = await this.companyService.getTimeZone(companyId);
 
-    // Recorrência, agendamentos e pagamentos nascem juntos: se algum horário
+    // Recorrências, agendamentos e pagamentos nascem juntos: se algum horário
     // conflitar, nada é gravado. Sem limite de período, uma recorrência longa
     // gera centenas de agendamentos, por isso o tempo da transação é maior.
     const created = await this.prisma.$transaction(
       async (tx) => {
-        const { recurring, appointments } = await this.createSchedule(
-          tx,
-          { ...dto, companyId },
-          service.duration,
-          timeZone,
-        );
+        const recurrences = [];
+        for (const schedule of schedules) {
+          const { recurring, appointments } = await this.createSchedule(
+            tx,
+            { ...main, ...schedule, companyId },
+            service.duration,
+            timeZone,
+          );
 
-        // Só a recorrência avulsa cobra por agendamento; a de plano é cobrada pela contratação.
-        await this.paymentService.createPendingForAppointments(
-          tx,
-          companyId,
-          appointments,
-          price,
-          timeZone,
-        );
+          // Só a recorrência avulsa cobra por agendamento; a de plano é cobrada pela contratação.
+          await this.paymentService.createPendingForAppointments(
+            tx,
+            companyId,
+            appointments,
+            price,
+            timeZone,
+          );
+          recurrences.push(recurring);
+        }
 
-        return recurring;
+        return recurrences[0];
       },
       { timeout: LONG_TRANSACTION_TIMEOUT_MS },
     );
 
     return this.toResponse(created);
+  }
+
+  // Outras turmas só valem junto com a principal, e cada turma uma vez só.
+  private ensureOtherClassGroups(
+    classGroupId: string | undefined,
+    others: { classGroupId: string }[],
+  ) {
+    if (others.length === 0) return;
+    if (!classGroupId) {
+      throw new BadRequestException(
+        "Escolha a turma principal antes de adicionar outras turmas",
+      );
+    }
+    const ids = [classGroupId, ...others.map((other) => other.classGroupId)];
+    if (new Set(ids).size !== ids.length) {
+      throw new BadRequestException(
+        "A mesma turma aparece duas vezes: escolha os dias dela numa só",
+      );
+    }
   }
 
   /**

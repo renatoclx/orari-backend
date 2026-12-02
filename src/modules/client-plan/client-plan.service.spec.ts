@@ -270,7 +270,8 @@ describe("ClientPlanService", () => {
         ],
       },
       {
-        caso: "serviço repetido",
+        // Duas agendas do mesmo serviço só valem somando a frequência.
+        caso: "serviço repetido além da frequência",
         schedules: [
           { serviceId: "service-1", professionalId: "p", days },
           { serviceId: "service-1", professionalId: "p", days },
@@ -339,6 +340,62 @@ describe("ClientPlanService", () => {
       ).rejects.toThrow(
         "Fisioterapia: escolha 1 dia da semana (o plano prevê 1 atendimento por semana)",
       );
+    });
+
+    it("deve aceitar o serviço dividido em agendas de turmas diferentes, somando os dias", async () => {
+      planServiceMock.findOne.mockResolvedValueOnce(twoPerWeek);
+
+      await clientPlanService.create(
+        {
+          ...dto,
+          schedules: [
+            dto.schedules[0],
+            { ...dto.schedules[1], classGroupId: "turma-segunda", days },
+            {
+              ...dto.schedules[1],
+              classGroupId: "turma-quinta",
+              days: [twoDays[1]],
+            },
+          ],
+        },
+        COMPANY_ID,
+      );
+
+      // Uma recorrência por agenda: Fisioterapia e as duas de Pilates.
+      expect(recurringServiceMock.createForClientPlan).toHaveBeenCalledTimes(3);
+      expect(recurringServiceMock.createForClientPlan).toHaveBeenCalledWith(
+        prismaMock,
+        expect.objectContaining({
+          serviceId: "service-2",
+          classGroupId: "turma-quinta",
+          days: [twoDays[1]],
+        }),
+        COMPANY_ID,
+        "America/Sao_Paulo",
+      );
+    });
+
+    it("deve recusar a mesma turma em duas agendas do serviço", async () => {
+      planServiceMock.findOne.mockResolvedValueOnce(twoPerWeek);
+
+      await expect(
+        clientPlanService.create(
+          {
+            ...dto,
+            schedules: [
+              dto.schedules[0],
+              { ...dto.schedules[1], classGroupId: "turma-1", days },
+              {
+                ...dto.schedules[1],
+                classGroupId: "turma-1",
+                days: [twoDays[1]],
+              },
+            ],
+          },
+          COMPANY_ID,
+        ),
+      ).rejects.toThrow("A mesma turma aparece em duas agendas");
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
     });
 
     it("deve aceitar a quantidade exata de dias", async () => {
