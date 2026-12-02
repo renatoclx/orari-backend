@@ -1229,6 +1229,78 @@ describe("RecurringAppointmentService", () => {
       ).not.toHaveBeenCalled();
     });
 
+    describe("outras turmas do mesmo serviço", () => {
+      const thursday = [
+        { weekDay: "THURSDAY" as const, startTime: "19:00", endTime: "20:00" },
+      ];
+      const split = {
+        ...dto,
+        classGroupId: "group-1",
+        otherClassGroups: [
+          {
+            classGroupId: "group-2",
+            professionalId: "professional-2",
+            days: thursday,
+          },
+        ],
+      };
+
+      it("cria uma recorrência por turma, com as cobranças de cada uma, na mesma transação", async () => {
+        await recurringService.create(split, COMPANY_ID);
+
+        expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+        expect(prismaMock.recurringAppointment.create).toHaveBeenCalledTimes(2);
+        expect(prismaMock.recurringAppointment.create).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              classGroupId: "group-2",
+              professionalId: "professional-2",
+              clientId: dto.clientId,
+              serviceId: dto.serviceId,
+            }) as unknown,
+          }),
+        );
+        // A outra turma é conferida com o serviço da recorrência e o profissional dela.
+        expect(
+          classSessionServiceMock.ensureRecurrenceFitsClassGroup,
+        ).toHaveBeenCalledWith(
+          "group-2",
+          expect.objectContaining({
+            serviceId: dto.serviceId,
+            professionalId: "professional-2",
+            days: thursday,
+          }),
+          COMPANY_ID,
+        );
+        expect(
+          paymentServiceMock.createPendingForAppointments,
+        ).toHaveBeenCalledTimes(2);
+      });
+
+      it.each([
+        [
+          "sem a turma principal",
+          { ...split, classGroupId: undefined },
+          "Escolha a turma principal",
+        ],
+        [
+          "com a mesma turma duas vezes",
+          {
+            ...split,
+            otherClassGroups: [
+              { ...split.otherClassGroups[0], classGroupId: "group-1" },
+            ],
+          },
+          "A mesma turma aparece duas vezes",
+        ],
+      ])("recusa %s, sem gravar nada", async (_caso, input, message) => {
+        await expect(
+          recurringService.create(input, COMPANY_ID),
+        ).rejects.toThrow(message);
+        expect(prismaMock.recurringAppointment.create).not.toHaveBeenCalled();
+      });
+    });
+
     it("a agenda de plano também pode ser encaixada na turma", async () => {
       await recurringService.createForClientPlan(
         prismaMock as never,

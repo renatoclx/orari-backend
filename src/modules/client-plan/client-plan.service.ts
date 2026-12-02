@@ -158,7 +158,8 @@ export class ClientPlanService {
           },
         });
 
-        // Uma recorrência por serviço; ela também valida cliente e profissional.
+        // Uma recorrência por agenda (um serviço pode ter mais de uma, em turmas
+        // diferentes); ela também valida cliente e profissional.
         for (const schedule of dto.schedules) {
           await this.recurringAppointmentService.createForClientPlan(
             tx,
@@ -314,18 +315,16 @@ export class ClientPlanService {
     return period;
   }
 
-  // Cada serviço do plano precisa de exatamente uma agenda, e nada além deles.
+  /**
+   * Cada serviço do plano precisa de agenda, e nada além deles. Um serviço pode
+   * ter mais de uma agenda (ex.: segunda numa turma, quinta em outra): cada uma
+   * vira uma recorrência, e a soma dos dias fecha a frequência do plano.
+   */
   private ensureSchedulesCoverPlan(
     schedules: ClientPlanScheduleDto[],
     plan: PlanResponse,
   ) {
     const scheduled = schedules.map((schedule) => schedule.serviceId);
-    if (new Set(scheduled).size !== scheduled.length) {
-      throw new BadRequestException(
-        "Cada serviço do plano deve ter uma única agenda",
-      );
-    }
-
     const planServiceIds = plan.services.map((service) => service.id);
     const missing = plan.services.filter(
       (service) => !scheduled.includes(service.id),
@@ -341,13 +340,23 @@ export class ClientPlanService {
       );
     }
 
-    // A frequência do plano é exata: cada horário da agenda é um atendimento
-    // semanal (o mesmo dia pode ter dois horários que não se sobrepõem).
+    // A mesma turma em duas agendas do serviço: os dias vão numa agenda só.
+    const groups = schedules
+      .filter((schedule) => schedule.classGroupId)
+      .map((schedule) => `${schedule.serviceId}:${schedule.classGroupId}`);
+    if (new Set(groups).size !== groups.length) {
+      throw new BadRequestException(
+        "A mesma turma aparece em duas agendas: escolha os dias dela numa só",
+      );
+    }
+
+    // A frequência do plano é exata: cada horário é um atendimento semanal (o
+    // mesmo dia pode ter dois horários que não se sobrepõem), somando as agendas.
     for (const service of plan.services) {
-      const days = schedules.find(
-        (schedule) => schedule.serviceId === service.id,
-      )?.days;
-      if (days && days.length !== service.sessionsPerWeek) {
+      const days = schedules
+        .filter((schedule) => schedule.serviceId === service.id)
+        .reduce((total, schedule) => total + schedule.days.length, 0);
+      if (days !== service.sessionsPerWeek) {
         throw new BadRequestException(this.frequencyMessage(service));
       }
     }
