@@ -38,8 +38,8 @@ describe("ClassGroupService", () => {
       update: vi.fn(),
       delete: vi.fn(),
     },
-    classSession: { updateMany: vi.fn(), count: vi.fn() },
-    appointment: { groupBy: vi.fn() },
+    classSession: { updateMany: vi.fn(), count: vi.fn(), findMany: vi.fn() },
+    appointment: { groupBy: vi.fn(), findMany: vi.fn() },
     recurringAppointment: { findMany: vi.fn(), count: vi.fn() },
   };
   const serviceServiceMock = { findActive: vi.fn() };
@@ -682,6 +682,158 @@ describe("ClassGroupService", () => {
         );
         expect(prismaMock.classGroup.update).not.toHaveBeenCalled();
       });
+    });
+  });
+  describe("update: horários e profissional", () => {
+    // Segunda e quarta às 08:00 (São Paulo = 11:00 UTC).
+    const monday = new Date("2029-12-31T11:00:00Z");
+    const wednesday = new Date("2030-01-02T11:00:00Z");
+    const onlyMonday = [{ weekDay: "MONDAY" as const, startTime: "08:00" }];
+
+    beforeEach(() => {
+      prismaMock.classGroup.findFirst.mockResolvedValue(stored);
+      prismaMock.recurringAppointment.findMany.mockResolvedValue([]);
+      prismaMock.appointment.findMany.mockResolvedValue([]);
+      prismaMock.classSession.findMany.mockResolvedValue([
+        { id: "s-mon", startAt: monday },
+        { id: "s-wed", startAt: wednesday },
+      ]);
+    });
+
+    it("remove a quarta sem vínculo: troca os dias e cancela as sessões futuras dela", async () => {
+      await service.update("class-1", { days: onlyMonday }, COMPANY_ID);
+
+      expect(prismaMock.classSession.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: ["s-wed"] } },
+        data: {
+          cancelledAt: expect.any(Date) as unknown,
+          cancellationNote: "Horário removido da turma",
+          updatedAt: expect.any(Date) as unknown,
+        },
+      });
+      expect(prismaMock.classGroup.update).toHaveBeenCalledWith(
+        containing({
+          data: containing({
+            days: {
+              deleteMany: {},
+              create: [
+                { weekDay: "MONDAY", startTime: parseTimeOfDay("08:00") },
+              ],
+            },
+          }),
+        }),
+      );
+    });
+
+    it("recusa remover a quarta com aluno fixo nela, dizendo quem é", async () => {
+      prismaMock.recurringAppointment.findMany.mockResolvedValue([
+        {
+          client: { name: "Ana" },
+          days: [{ weekDay: "WEDNESDAY", startTime: parseTimeOfDay("08:00") }],
+        },
+      ]);
+
+      await expect(
+        service.update("class-1", { days: onlyMonday }, COMPANY_ID),
+      ).rejects.toThrow("quarta-feira às 08:00: 1 aluno fixo (Ana)");
+      expect(prismaMock.classGroup.update).not.toHaveBeenCalled();
+    });
+
+    it("recusa remover a quarta com aula marcada numa sessão futura dela", async () => {
+      prismaMock.appointment.findMany.mockResolvedValue([
+        { startAt: wednesday },
+        { startAt: monday },
+      ]);
+
+      await expect(
+        service.update("class-1", { days: onlyMonday }, COMPANY_ID),
+      ).rejects.toThrow("quarta-feira às 08:00: 1 aula marcada");
+    });
+
+    it("aula marcada só na segunda não impede tirar a quarta", async () => {
+      prismaMock.appointment.findMany.mockResolvedValue([{ startAt: monday }]);
+
+      await service.update("class-1", { days: onlyMonday }, COMPANY_ID);
+
+      expect(prismaMock.classGroup.update).toHaveBeenCalled();
+    });
+
+    it("horário novo segue as regras do cadastro (funcionamento)", async () => {
+      businessHourServiceMock.isWeeklySlotWithinBusinessHours.mockResolvedValue(
+        false,
+      );
+
+      await expect(
+        service.update(
+          "class-1",
+          {
+            days: [
+              ...onlyMonday,
+              { weekDay: "WEDNESDAY", startTime: "08:00" },
+              { weekDay: "FRIDAY", startTime: "22:00" },
+            ],
+          },
+          COMPANY_ID,
+        ),
+      ).rejects.toThrow("sexta-feira às 22:00 está fora do funcionamento");
+    });
+
+    it("troca o profissional sem vínculo: a turma e as sessões futuras passam para ele", async () => {
+      await service.update(
+        "class-1",
+        { professionalId: "professional-2" },
+        COMPANY_ID,
+      );
+
+      expect(prismaMock.classSession.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: ["s-mon", "s-wed"] },
+          professionalId: { not: "professional-2" },
+        },
+        data: {
+          professionalId: "professional-2",
+          updatedAt: expect.any(Date) as unknown,
+        },
+      });
+      expect(prismaMock.classGroup.update).toHaveBeenCalledWith(
+        containing({
+          data: containing({ professionalId: "professional-2" }),
+        }),
+      );
+    });
+
+    it("recusa trocar o profissional com aluno fixo em qualquer horário", async () => {
+      prismaMock.recurringAppointment.findMany.mockResolvedValue([
+        {
+          client: { name: "Bia" },
+          days: [{ weekDay: "MONDAY", startTime: parseTimeOfDay("08:00") }],
+        },
+      ]);
+
+      await expect(
+        service.update(
+          "class-1",
+          { professionalId: "professional-2" },
+          COMPANY_ID,
+        ),
+      ).rejects.toThrow("Não dá para trocar o profissional");
+    });
+
+    it("os mesmos horários não mexem nos dias nem nas sessões", async () => {
+      await service.update(
+        "class-1",
+        {
+          days: [
+            { weekDay: "MONDAY", startTime: "08:00" },
+            { weekDay: "WEDNESDAY", startTime: "08:00" },
+          ],
+          name: "Outro nome",
+        },
+        COMPANY_ID,
+      );
+
+      expect(prismaMock.classSession.findMany).not.toHaveBeenCalled();
+      expect(prismaMock.recurringAppointment.findMany).not.toHaveBeenCalled();
     });
   });
 });
