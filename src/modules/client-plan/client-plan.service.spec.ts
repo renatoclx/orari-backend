@@ -34,7 +34,7 @@ describe("ClientPlanService", () => {
       count: vi.fn(),
     },
     // Aulas da semana da agenda "a combinar" (weekUsed).
-    appointment: { count: vi.fn() },
+    appointment: { count: vi.fn(), findFirst: vi.fn() },
   };
   const planServiceMock = { findOne: vi.fn() };
   const companyServiceMock = { getTimeZone: vi.fn() };
@@ -652,6 +652,8 @@ describe("ClientPlanService", () => {
     it("deve devolver o cliente, o plano e as agendas com serviço, profissional e dias em HH:MM", async () => {
       prismaMock.clientPlan.findFirst.mockResolvedValueOnce({
         id: "client-plan-1",
+        startDate: new Date("2026-11-11T00:00:00.000Z"),
+        endDate: new Date("2027-05-10T00:00:00.000Z"),
         client: { id: "c1", name: "Ana", photoUrl: null },
         plan: { id: "p1", name: "Pacote" },
         recurringAppointments: [
@@ -692,6 +694,8 @@ describe("ClientPlanService", () => {
     it("na agenda a combinar, conta as aulas da semana atual que valem na cota", async () => {
       prismaMock.clientPlan.findFirst.mockResolvedValueOnce({
         id: "client-plan-1",
+        startDate: new Date("2026-11-11T00:00:00.000Z"),
+        endDate: new Date("2027-05-10T00:00:00.000Z"),
         client: { id: "c1", name: "Ana", photoUrl: null },
         plan: { id: "p1", name: "Pacote" },
         recurringAppointments: [
@@ -725,6 +729,58 @@ describe("ClientPlanService", () => {
             lt: new Date("2026-10-12T03:00:00.000Z"),
           },
         },
+      });
+    });
+
+    it("devolve o andamento: sessões previstas (fixas + a combinar), realizadas, faltas e a próxima", async () => {
+      prismaMock.clientPlan.findFirst.mockResolvedValueOnce({
+        id: "client-plan-1",
+        startDate: new Date("2026-11-11T00:00:00.000Z"),
+        endDate: new Date("2027-05-10T00:00:00.000Z"),
+        client: { id: "c1", name: "Ana", photoUrl: null },
+        plan: { id: "p1", name: "Pacote" },
+        recurringAppointments: [
+          {
+            id: "r1",
+            serviceId: "s1",
+            professionalId: "pr1",
+            isActive: true,
+            weeklyQuota: 2,
+            service: { id: "s1", name: "Pilates", color: null, duration: 60 },
+            professional: { id: "pr1", name: "Bia", photoUrl: null },
+            days: [],
+          },
+          {
+            id: "r2",
+            serviceId: "s2",
+            professionalId: "pr1",
+            isActive: true,
+            weeklyQuota: null,
+            service: { id: "s2", name: "Massagem", color: null, duration: 60 },
+            professional: { id: "pr1", name: "Bia", photoUrl: null },
+            days: [],
+          },
+        ],
+      });
+      const next = new Date("2026-10-10T12:00:00.000Z");
+      prismaMock.appointment.count
+        .mockResolvedValueOnce(1) // semana da agenda a combinar
+        .mockResolvedValueOnce(26) // sessões fixas não canceladas
+        .mockResolvedValueOnce(10) // realizadas
+        .mockResolvedValueOnce(2); // faltas
+      prismaMock.appointment.findFirst.mockResolvedValueOnce({ startAt: next });
+
+      const result = await clientPlanService.findOne(
+        "client-plan-1",
+        COMPANY_ID,
+      );
+
+      // 26 fixas + 52 previstas (2 por semana de 11/11/2026 a 10/05/2027).
+      expect(result.progress).toEqual({
+        total: 78,
+        completed: 10,
+        noShows: 2,
+        nextAt: next,
       });
     });
 
