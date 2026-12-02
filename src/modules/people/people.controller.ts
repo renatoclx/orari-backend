@@ -104,6 +104,18 @@ export class PeopleController {
     return this.peopleService.remove(id, currentUser.companyId);
   }
 
+  // Exclusão definitiva: só do cliente inativo sem nenhum vínculo (409).
+  // O DELETE /people/:id continua sendo a inativação.
+  @FeatureAction("remove")
+  @Delete(":id/permanent")
+  @HttpCode(204)
+  purge(
+    @Param("id", ParseUUIDPipe) id: string,
+    @CurrentUser() currentUser: AuthenticatedUser,
+  ) {
+    return this.peopleService.purge(id, currentUser.companyId);
+  }
+
   // Foto da pessoa (JPEG ou PNG, até 2 MB), enviada como multipart no campo "photo".
   @FeatureAction("edit")
   @Post(":id/photo")
