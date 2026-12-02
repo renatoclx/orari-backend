@@ -212,7 +212,7 @@ describe("CommissionService.generatePending", () => {
     expect(prismaMock.appointment.count).toHaveBeenCalledWith({
       where: {
         recurringAppointment: {
-          clientPlanId: expect.any(String),
+          clientPlanId: expect.any(String) as unknown,
           weeklyQuota: null,
         },
       },

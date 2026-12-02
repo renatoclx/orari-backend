@@ -53,6 +53,16 @@ import { LeaveClassGroupDto } from "./dto/leave-class-group.dto";
 import { ChangeClassGroupDto } from "./dto/change-class-group.dto";
 import { planClassChange } from "./class-change";
 import {
+  FixFlexibleDaysDto,
+  ReleaseToFlexibleDto,
+} from "./dto/plan-schedule-change.dto";
+import {
+  laterDay,
+  occursOn,
+  previousDay,
+  sameDay,
+} from "./plan-schedule-change";
+import {
   ReplaceInClassGroupDto,
   RescheduleAppointmentDto,
 } from "./dto/reschedule-appointment.dto";
@@ -82,6 +92,8 @@ export interface RecurringAppointmentResponse {
   // Saída da turma: quando o aluno saiu e o motivo.
   classLeftAt: Date | null;
   classLeaveNote: string | null;
+  // Agenda "a combinar" de plano: aulas por semana (null = dias fixos).
+  weeklyQuota: number | null;
   createdAt: Date;
   updatedAt: Date | null;
   days: RecurringDayDto[];
@@ -410,6 +422,51 @@ export class RecurringAppointmentService {
 
     for (const id of ids) {
       await this.appointmentService.cancelFutureFromRecurrence(tx, id, now);
+    }
+  }
+
+  /**
+   * Troca de plano: as agendas da contratação antiga terminam em `lastDay` (a
+   * que ainda nem começou é encerrada) e as aulas a partir de `from` que não
+   * começaram são canceladas, liberando os horários para a contratação nova.
+   */
+  async endForClientPlanAt(
+    tx: Prisma.TransactionClient,
+    clientPlanId: string,
+    lastDay: Date,
+    from: Date,
+    companyId: string,
+  ): Promise<void> {
+    const recurrences = await tx.recurringAppointment.findMany({
+      where: { clientPlanId, companyId, isActive: true },
+      select: { id: true, startDate: true },
+    });
+    const now = new Date();
+    const notStarted = recurrences.filter((item) => item.startDate > lastDay);
+
+    await tx.recurringAppointment.updateMany({
+      where: { id: { in: notStarted.map((item) => item.id) } },
+      data: { isActive: false, updatedAt: now },
+    });
+    await tx.recurringAppointment.updateMany({
+      where: {
+        id: {
+          in: recurrences
+            .filter((item) => item.startDate <= lastDay)
+            .map((item) => item.id),
+        },
+      },
+      data: { endDate: lastDay, updatedAt: now },
+    });
+
+    // Nunca antes de agora: a aula de hoje que já começou fica como está.
+    const cancelFrom = from > now ? from : now;
+    for (const { id } of recurrences) {
+      await this.appointmentService.cancelFutureFromRecurrence(
+        tx,
+        id,
+        cancelFrom,
+      );
     }
   }
 
@@ -877,6 +934,268 @@ export class RecurringAppointmentService {
     );
 
     return this.toResponse(updated);
+  }
+
+  /**
+   * Agenda de plano: dias fixos passam a ser "a combinar" a partir de agora.
+   * As aulas futuras desses dias são canceladas (o horário e a vaga na turma
+   * ficam livres; não são repostas) e a cota semanal a combinar do serviço
+   * cresce o mesmo tanto. Sem dias restantes, a agenda fixa é encerrada.
+   */
+  async releaseToFlexible(
+    id: string,
+    { days }: ReleaseToFlexibleDto,
+    companyId: string,
+  ): Promise<RecurringAppointmentResponse> {
+    const current = await this.findOne(id, companyId);
+    await this.ensurePlanScheduleChangeable(current, companyId);
+    if (current.weeklyQuota !== null) {
+      throw new BadRequestException("A agenda já é a combinar");
+    }
+    const released = current.days.filter((day) =>
+      days.some((item) => sameDay(item, day)),
+    );
+    if (released.length !== days.length) {
+      throw new BadRequestException("Escolha dias que estão na agenda");
+    }
+    const remaining = current.days.filter(
+      (day) => !released.some((item) => sameDay(item, day)),
+    );
+
+    const timeZone = await this.companyService.getTimeZone(companyId);
+    const now = new Date();
+    // A mudança vale de hoje, ou do início da agenda se ela ainda vai começar.
+    const today = laterDay(localDateOf(now, timeZone), current.startDate);
+    // Só as aulas que ainda não começaram, nos dias liberados.
+    const future = await this.prisma.appointment.findMany({
+      where: {
+        recurringAppointmentId: id,
+        companyId,
+        status: {
+          in: [AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED],
+        },
+        startAt: { gte: now },
+      },
+      select: { id: true, startAt: true },
+    });
+    const drops = future
+      .filter((item) => occursOn(item.startAt, timeZone, released))
+      .map((item) => item.id);
+
+    await this.prisma.$transaction(
+      async (tx) => {
+        if (drops.length > 0) {
+          await tx.appointment.updateMany({
+            where: { id: { in: drops } },
+            data: { status: AppointmentStatus.CANCELLED, updatedAt: now },
+          });
+        }
+        // Sem dia fixo restante, a agenda fixa termina na véspera e guarda os
+        // dias (para a contratação mostrar o que ela era); senão, saem os dias.
+        await tx.recurringAppointment.update({
+          where: { id },
+          data:
+            remaining.length === 0
+              ? { isActive: false, endDate: previousDay(today), updatedAt: now }
+              : {
+                  days: { deleteMany: {}, create: this.toDayRows(remaining) },
+                  updatedAt: now,
+                },
+        });
+        await this.shiftFlexibleQuota(
+          tx,
+          current,
+          released.length,
+          { today, now, timeZone },
+          companyId,
+        );
+      },
+      { timeout: LONG_TRANSACTION_TIMEOUT_MS },
+    );
+
+    return this.findOne(id, companyId);
+  }
+
+  /**
+   * Agenda a combinar de plano: parte da cota vira dias fixos a partir de
+   * hoje (numa turma, com vaga, ou em horário livre), com as aulas geradas
+   * como numa contratação. A cota diminui o mesmo tanto. Devolve a agenda fixa.
+   */
+  async fixFlexibleDays(
+    id: string,
+    { professionalId, classGroupId, days }: FixFlexibleDaysDto,
+    companyId: string,
+  ): Promise<RecurringAppointmentResponse> {
+    const current = await this.findOne(id, companyId);
+    await this.ensurePlanScheduleChangeable(current, companyId);
+    if (current.weeklyQuota === null) {
+      throw new BadRequestException("A agenda já tem dias fixos");
+    }
+    if (days.length > current.weeklyQuota) {
+      const quota = current.weeklyQuota;
+      throw new BadRequestException(
+        `Escolha até ${quota === 1 ? "1 dia" : `${quota} dias`}: a agenda a combinar tem ${quota}× por semana`,
+      );
+    }
+
+    const timeZone = await this.companyService.getTimeZone(companyId);
+    const now = new Date();
+    // Os dias fixos valem de hoje, ou do início da agenda se ela ainda vai começar.
+    const today = laterDay(localDateOf(now, timeZone), current.startDate);
+
+    const created = await this.prisma.$transaction(
+      async (tx) => {
+        // A agenda vem antes das vagas (ver AppointmentService.lockAgenda).
+        await this.appointmentService.lockAgenda(tx, {
+          professionalIds: [professionalId],
+          clientIds: [current.clientId],
+        });
+        const fixed = await this.createForClientPlan(
+          tx,
+          {
+            clientPlanId: current.clientPlanId!,
+            clientId: current.clientId,
+            serviceId: current.serviceId,
+            professionalId,
+            classGroupId,
+            days,
+            startDate: today,
+            endDate: current.endDate!,
+          },
+          companyId,
+          timeZone,
+        );
+        await this.shiftFlexibleQuota(
+          tx,
+          current,
+          -days.length,
+          { today, now, timeZone },
+          companyId,
+        );
+        return fixed;
+      },
+      { timeout: LONG_TRANSACTION_TIMEOUT_MS },
+    );
+
+    return created;
+  }
+
+  // Só agenda ativa de contratação vigente (não cancelada, ainda no período).
+  private async ensurePlanScheduleChangeable(
+    current: RecurringAppointmentResponse,
+    companyId: string,
+  ) {
+    if (!current.clientPlanId) {
+      throw new BadRequestException("A recorrência não é de uma contratação");
+    }
+    if (!current.isActive) {
+      throw new BadRequestException("A agenda está encerrada");
+    }
+    const plan = await this.prisma.clientPlan.findFirst({
+      where: { id: current.clientPlanId, companyId },
+      select: { cancelledAt: true, endDate: true },
+    });
+    const timeZone = await this.companyService.getTimeZone(companyId);
+    if (
+      !plan ||
+      plan.cancelledAt ||
+      plan.endDate < localDateOf(new Date(), timeZone)
+    ) {
+      throw new BadRequestException(
+        "Só se altera a agenda de uma contratação vigente",
+      );
+    }
+  }
+
+  /**
+   * Muda a cota semanal a combinar do serviço do plano em `delta` aulas, a
+   * partir de hoje. A agenda a combinar de antes termina ontem (as aulas
+   * previstas até ali continuam contando na comissão) e uma nova começa hoje
+   * com a cota nova, levando as aulas já encaixadas daqui em diante.
+   */
+  private async shiftFlexibleQuota(
+    tx: Prisma.TransactionClient,
+    ref: Pick<
+      RecurringAppointmentResponse,
+      "clientPlanId" | "clientId" | "serviceId" | "professionalId" | "endDate"
+    >,
+    delta: number,
+    { today, now, timeZone }: { today: Date; now: Date; timeZone: string },
+    companyId: string,
+  ) {
+    const flexible = await tx.recurringAppointment.findFirst({
+      where: {
+        clientPlanId: ref.clientPlanId,
+        serviceId: ref.serviceId,
+        weeklyQuota: { not: null },
+        isActive: true,
+      },
+      orderBy: { startDate: "desc" },
+    });
+    const quota = (flexible?.weeklyQuota ?? 0) + delta;
+    if (quota < 0) {
+      throw new BadRequestException(
+        "A cota a combinar não pode ficar negativa",
+      );
+    }
+
+    // Começou hoje: ajusta no lugar, sem criar outra.
+    if (flexible && flexible.startDate >= today) {
+      await tx.recurringAppointment.update({
+        where: { id: flexible.id },
+        data:
+          quota > 0
+            ? { weeklyQuota: quota, updatedAt: now }
+            : // Termina antes de começar: não soma aula prevista nenhuma.
+              { isActive: false, endDate: previousDay(today), updatedAt: now },
+      });
+      return;
+    }
+
+    const next =
+      quota > 0
+        ? await this.createForClientPlan(
+            tx,
+            {
+              clientPlanId: ref.clientPlanId!,
+              clientId: ref.clientId,
+              serviceId: ref.serviceId,
+              professionalId: flexible?.professionalId ?? ref.professionalId,
+              startDate: today,
+              endDate: flexible?.endDate ?? ref.endDate!,
+              weeklyQuota: quota,
+            },
+            companyId,
+            timeZone,
+          )
+        : null;
+    if (!flexible) return;
+
+    await tx.recurringAppointment.update({
+      where: { id: flexible.id },
+      data: { endDate: previousDay(today), isActive: false, updatedAt: now },
+    });
+    // As aulas já encaixadas de hoje em diante passam para a agenda nova.
+    if (next) {
+      await tx.appointment.updateMany({
+        where: {
+          recurringAppointmentId: flexible.id,
+          startAt: {
+            gte: zonedToUtc(
+              {
+                year: today.getUTCFullYear(),
+                month: today.getUTCMonth() + 1,
+                day: today.getUTCDate(),
+                hours: 0,
+                minutes: 0,
+              },
+              timeZone,
+            ),
+          },
+        },
+        data: { recurringAppointmentId: next.id, updatedAt: now },
+      });
+    }
   }
 
   /**

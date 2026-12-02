@@ -41,6 +41,7 @@ describe("ClientPlanService", () => {
   const recurringServiceMock = {
     createForClientPlan: vi.fn(),
     endForClientPlan: vi.fn(),
+    endForClientPlanAt: vi.fn(),
   };
   const paymentServiceMock = {
     createForClientPlan: vi.fn(),
@@ -427,6 +428,39 @@ describe("ClientPlanService", () => {
       );
     });
 
+    it("aceita a agenda mista: um dia fixo e o restante a combinar", async () => {
+      planServiceMock.findOne.mockResolvedValueOnce(twoPerWeek);
+
+      await clientPlanService.create(
+        {
+          ...dto,
+          schedules: [
+            dto.schedules[0],
+            { ...dto.schedules[1], days },
+            {
+              serviceId: "service-2",
+              professionalId: "professional-2",
+              days: [],
+              flexible: true,
+            },
+          ],
+        },
+        COMPANY_ID,
+      );
+
+      // 2 por semana, 1 dia fixo: a cota a combinar é de 1 aula.
+      expect(recurringServiceMock.createForClientPlan).toHaveBeenCalledWith(
+        prismaMock,
+        expect.objectContaining({
+          serviceId: "service-2",
+          flexible: true,
+          weeklyQuota: 1,
+        }),
+        COMPANY_ID,
+        "America/Sao_Paulo",
+      );
+    });
+
     it.each([
       [
         "com dias",
@@ -434,12 +468,20 @@ describe("ClientPlanService", () => {
         "A agenda a combinar não tem dias nem turma",
       ],
       [
-        "junto com outra agenda do serviço",
+        "repetida no serviço",
         [
           { ...dto.schedules[1], days: [], flexible: true },
-          { ...dto.schedules[1], classGroupId: "turma-1" },
+          { ...dto.schedules[1], days: [], flexible: true },
         ],
-        "Um serviço a combinar tem uma agenda só",
+        "Um serviço tem no máximo uma agenda a combinar",
+      ],
+      [
+        "quando os dias fixos já completam a frequência",
+        [
+          { ...dto.schedules[1], days: [], flexible: true },
+          { ...dto.schedules[1], days: twoDays },
+        ],
+        "os dias fixos já completam a frequência",
       ],
     ])("recusa a agenda a combinar %s", async (_caso, pilates, message) => {
       planServiceMock.findOne.mockResolvedValueOnce(twoPerWeek);
@@ -512,6 +554,121 @@ describe("ClientPlanService", () => {
       await expect(
         clientPlanService.create(dto, COMPANY_ID),
       ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe("changePlan (troca de plano)", () => {
+    // Contratação mensal ativa de 01/10/2026 a 31/12/2026; "hoje" é 09/10/2026.
+    const current = {
+      id: "old-plan",
+      clientId: "client-1",
+      billingType: "MONTHLY",
+      startDate: new Date("2026-10-01"),
+      endDate: new Date("2026-12-31"),
+      cancelledAt: null,
+      replacedById: null,
+      recurringAppointments: [],
+    };
+    const change = {
+      planId: "plan-1",
+      months: 3,
+      billingType: "MONTHLY" as const,
+      startDate: new Date("2026-10-15"),
+      firstDueDate: new Date("2026-10-15"),
+      schedules: dto.schedules,
+    };
+
+    beforeEach(() => {
+      planServiceMock.findOne.mockResolvedValue(plan);
+      prismaMock.clientPlan.findFirst.mockResolvedValue(current);
+      prismaMock.clientPlan.updateMany.mockResolvedValue({ count: 1 });
+      prismaMock.clientPlan.create.mockResolvedValue({ id: "new-plan" });
+    });
+
+    it("encerra a atual na véspera, cria a nova na data da troca e liga as duas", async () => {
+      await clientPlanService.changePlan("old-plan", change, COMPANY_ID);
+
+      // A antiga termina em 14/10 (só se ninguém trocou ou cancelou antes).
+      expect(prismaMock.clientPlan.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: "old-plan",
+          companyId: COMPANY_ID,
+          cancelledAt: null,
+          replacedById: null,
+        },
+        data: { endDate: new Date("2026-10-14"), updatedAt: anyDate },
+      });
+      // Agendas até 14/10; aulas canceladas a partir de 15/10 00:00 (São Paulo).
+      expect(recurringServiceMock.endForClientPlanAt).toHaveBeenCalledWith(
+        prismaMock,
+        "old-plan",
+        new Date("2026-10-14"),
+        new Date("2026-10-15T03:00:00.000Z"),
+        COMPANY_ID,
+      );
+      expect(
+        paymentServiceMock.cancelUpcomingForClientPlan,
+      ).toHaveBeenCalledWith(prismaMock, "old-plan", new Date("2026-10-15"));
+      // A nova é do mesmo cliente e começa na data da troca.
+      expect(prismaMock.clientPlan.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          clientId: "client-1",
+          startDate: new Date("2026-10-15"),
+        }) as unknown,
+      });
+      expect(prismaMock.clientPlan.update).toHaveBeenCalledWith({
+        where: { id: "old-plan" },
+        data: { replacedById: "new-plan" },
+      });
+    });
+
+    it("integral: não mexe nas parcelas da atual", async () => {
+      prismaMock.clientPlan.findFirst.mockResolvedValue({
+        ...current,
+        billingType: "INTEGRAL",
+      });
+
+      await clientPlanService.changePlan("old-plan", change, COMPANY_ID);
+
+      expect(
+        paymentServiceMock.cancelUpcomingForClientPlan,
+      ).not.toHaveBeenCalled();
+    });
+
+    it("recusa quando outra troca ou cancelamento chegou antes, sem criar a nova", async () => {
+      prismaMock.clientPlan.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        clientPlanService.changePlan("old-plan", change, COMPANY_ID),
+      ).rejects.toThrow("já foi trocada ou cancelada");
+      expect(prismaMock.clientPlan.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["cancelada", { cancelledAt: new Date() }, change, "está cancelada"],
+      ["já trocada", { replacedById: "x" }, change, "já foi trocada"],
+      [
+        "troca no dia do início",
+        {},
+        { ...change, startDate: new Date("2026-10-01") },
+        "depois do início",
+      ],
+      [
+        "troca depois do fim",
+        {},
+        { ...change, startDate: new Date("2027-01-05") },
+        "dentro do período",
+      ],
+    ])("recusa: %s", async (_caso, patch, input, message) => {
+      prismaMock.clientPlan.findFirst.mockResolvedValue({
+        ...current,
+        ...patch,
+      });
+
+      await expect(
+        clientPlanService.changePlan("old-plan", input, COMPANY_ID),
+      ).rejects.toThrow(message);
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
     });
   });
 
@@ -705,6 +862,8 @@ describe("ClientPlanService", () => {
             professionalId: "pr1",
             isActive: true,
             weeklyQuota: 2,
+            startDate: new Date("2026-11-11T00:00:00.000Z"),
+            endDate: new Date("2027-05-10T00:00:00.000Z"),
             service: { id: "s1", name: "Pilates", color: null, duration: 60 },
             professional: { id: "pr1", name: "Bia", photoUrl: null },
             days: [],
@@ -722,7 +881,11 @@ describe("ClientPlanService", () => {
       // Semana de "hoje" (09/10/2026, sexta) no fuso da empresa; canceladas fora.
       expect(prismaMock.appointment.count).toHaveBeenCalledWith({
         where: {
-          recurringAppointmentId: "r1",
+          recurringAppointment: {
+            clientPlanId: "client-plan-1",
+            serviceId: "s1",
+            weeklyQuota: { not: null },
+          },
           status: { not: "CANCELLED" },
           startAt: {
             gte: new Date("2026-10-05T03:00:00.000Z"),
@@ -746,6 +909,8 @@ describe("ClientPlanService", () => {
             professionalId: "pr1",
             isActive: true,
             weeklyQuota: 2,
+            startDate: new Date("2026-11-11T00:00:00.000Z"),
+            endDate: new Date("2027-05-10T00:00:00.000Z"),
             service: { id: "s1", name: "Pilates", color: null, duration: 60 },
             professional: { id: "pr1", name: "Bia", photoUrl: null },
             days: [],
