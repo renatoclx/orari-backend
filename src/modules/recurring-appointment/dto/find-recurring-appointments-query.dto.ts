@@ -1,8 +1,25 @@
 import { Transform } from "class-transformer";
-import { IsBoolean, IsOptional, IsUUID } from "class-validator";
-import { PaginationQueryDto } from "../../../common/dto/pagination-query.dto";
+import { IsBoolean, IsIn, IsOptional, IsUUID } from "class-validator";
+import { SortedPaginationQueryDto } from "../../../common/dto/sorted-pagination-query.dto";
 
-export class FindRecurringAppointmentsQueryDto extends PaginationQueryDto {
+/**
+ * Colunas pelas quais a listagem de recorrências ordena. Sem sortBy, a ordem é
+ * a do período (data inicial), que o histórico do cliente usa.
+ */
+export const RECURRING_SORT_KEYS = [
+  "client",
+  "professional",
+  "service",
+  "period",
+  "status",
+] as const;
+export type RecurringSortKey = (typeof RECURRING_SORT_KEYS)[number];
+
+export class FindRecurringAppointmentsQueryDto extends SortedPaginationQueryDto {
+  @IsOptional()
+  @IsIn(RECURRING_SORT_KEYS)
+  sortBy?: RecurringSortKey;
+
   @IsOptional()
   @IsUUID()
   professionalId?: string;

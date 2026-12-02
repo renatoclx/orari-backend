@@ -34,6 +34,8 @@ export class RecurringAppointmentResponseDto {
   professional!: AppointmentPersonDto;
   /** Mesmo que o serviço tenha sido excluído depois, o nome continua aqui. */
   service!: AppointmentServiceDto;
+  /** Turma fixa (id e nome), ou nulo fora de turma. */
+  classGroup!: { id: string; name: string } | null;
 }
 
 export class RecurringAppointmentPageDto {

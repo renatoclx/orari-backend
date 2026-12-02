@@ -318,6 +318,7 @@ describe("RecurringAppointmentService", () => {
       service: {
         select: { id: true, name: true, color: true, duration: true },
       },
+      classGroup: { select: { id: true, name: true } },
     };
 
     it("deve devolver cliente, profissional e serviço junto com os ids planos", async () => {
@@ -348,6 +349,46 @@ describe("RecurringAppointmentService", () => {
       expect(prismaMock.recurringAppointment.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           orderBy: [{ startDate: "asc" }, { id: "asc" }],
+        }),
+      );
+    });
+
+    it("deve ordenar pela coluna pedida: cliente A→Z e, no mesmo cliente, pelo início", async () => {
+      prismaMock.recurringAppointment.findMany.mockResolvedValue([]);
+      prismaMock.recurringAppointment.count.mockResolvedValue(0);
+
+      await recurringService.findAll(
+        { page: 1, limit: 10, sortBy: "client", sortDir: "desc" },
+        COMPANY_ID,
+      );
+
+      expect(prismaMock.recurringAppointment.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderBy: [
+            { client: { normalizedName: "desc" } },
+            { startDate: "asc" },
+            { id: "desc" },
+          ],
+        }),
+      );
+    });
+
+    it("deve ordenar o status com as ativas primeiro no sentido crescente", async () => {
+      prismaMock.recurringAppointment.findMany.mockResolvedValue([]);
+      prismaMock.recurringAppointment.count.mockResolvedValue(0);
+
+      await recurringService.findAll(
+        { page: 1, limit: 10, sortBy: "status" },
+        COMPANY_ID,
+      );
+
+      expect(prismaMock.recurringAppointment.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderBy: [
+            { isActive: "desc" },
+            { client: { normalizedName: "asc" } },
+            { id: "asc" },
+          ],
         }),
       );
     });

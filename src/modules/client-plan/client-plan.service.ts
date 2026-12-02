@@ -27,6 +27,7 @@ import {
   calculateDueDates,
   calculateEndDate,
   calculatePlanPricing,
+  expectedFlexibleSessions,
 } from "./client-plan.calculations";
 import { ClientPlanScheduleDto } from "./dto/client-plan-schedule.dto";
 import { CreateClientPlanDto } from "./dto/create-client-plan.dto";
@@ -88,6 +89,19 @@ export type ClientPlanResponse = Omit<
     /** A combinar: aulas da semana atual que já contam na cota (só na consulta). */
     weekUsed: number | null;
   })[];
+  /** Andamento das sessões do plano (só na consulta de uma contratação). */
+  progress?: ClientPlanProgress;
+};
+
+/**
+ * Andamento: sessões previstas (as não canceladas dos dias fixos e as aulas
+ * previstas da agenda a combinar), realizadas, faltas e o início da próxima.
+ */
+export type ClientPlanProgress = {
+  total: number;
+  completed: number;
+  noShows: number;
+  nextAt: Date | null;
 };
 
 /**
@@ -323,7 +337,59 @@ export class ClientPlanService {
       }
     }
 
-    return this.toResponse(clientPlan, weekUsed);
+    return {
+      ...this.toResponse(clientPlan, weekUsed),
+      progress: await this.progressOf(clientPlan),
+    };
+  }
+
+  // Andamento da contratação para o resumo do topo do detalhe.
+  private async progressOf(row: ClientPlanRow): Promise<ClientPlanProgress> {
+    const ofPlan = { recurringAppointment: { clientPlanId: row.id } };
+    const [fixed, completed, noShows, next] = await Promise.all([
+      this.prisma.appointment.count({
+        where: {
+          recurringAppointment: { clientPlanId: row.id, weeklyQuota: null },
+          status: { not: AppointmentStatus.CANCELLED },
+        },
+      }),
+      this.prisma.appointment.count({
+        where: { ...ofPlan, status: AppointmentStatus.COMPLETED },
+      }),
+      this.prisma.appointment.count({
+        where: { ...ofPlan, status: AppointmentStatus.NO_SHOW },
+      }),
+      this.prisma.appointment.findFirst({
+        where: {
+          ...ofPlan,
+          status: {
+            in: [AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED],
+          },
+          startAt: { gte: new Date() },
+        },
+        orderBy: { startAt: "asc" },
+        select: { startAt: true },
+      }),
+    ]);
+    // A combinar: as aulas previstas no período da agenda, como na comissão.
+    const flexible = row.recurringAppointments.reduce(
+      (sum, recurring) =>
+        recurring.weeklyQuota === null
+          ? sum
+          : sum +
+            expectedFlexibleSessions(
+              row.startDate,
+              row.endDate,
+              recurring.weeklyQuota,
+            ),
+      0,
+    );
+    return {
+      total: fixed + flexible,
+      completed,
+      noShows,
+      nextAt: next?.startAt ?? null,
+    };
   }
 
   /**

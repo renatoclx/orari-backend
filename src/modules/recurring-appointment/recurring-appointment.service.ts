@@ -39,7 +39,15 @@ import {
 import { PeopleService } from "../people/people.service";
 import { ServiceService } from "../service/service.service";
 import { CreateRecurringAppointmentDto } from "./dto/create-recurring-appointment.dto";
-import { FindRecurringAppointmentsQueryDto } from "./dto/find-recurring-appointments-query.dto";
+import {
+  FindRecurringAppointmentsQueryDto,
+  type RecurringSortKey,
+} from "./dto/find-recurring-appointments-query.dto";
+import { buildOrderBy, type SortDir } from "../../common/sort/build-order-by";
+import {
+  activeFlagFirst,
+  byNormalizedName,
+} from "../../common/sort/common-orders";
 import { RecurringDayDto } from "./dto/recurring-day.dto";
 import { LeaveClassGroupDto } from "./dto/leave-class-group.dto";
 import { ChangeClassGroupDto } from "./dto/change-class-group.dto";
@@ -131,8 +139,24 @@ const withDetails = {
     client: { select: { id: true, name: true, photoUrl: true } },
     professional: { select: { id: true, name: true, photoUrl: true } },
     service: { select: { id: true, name: true, color: true, duration: true } },
+    // Nome da turma, para a listagem mostrar onde a recorrência está.
+    classGroup: { select: { id: true, name: true } },
   },
 } satisfies Prisma.RecurringAppointmentDefaultArgs;
+
+// Ordem por coluna da listagem. No mesmo cliente, profissional ou serviço, a
+// recorrência que começa antes vem primeiro.
+const byStart = { startDate: "asc" as const };
+const RECURRING_ORDER: Record<
+  RecurringSortKey,
+  (dir: SortDir) => Prisma.RecurringAppointmentOrderByWithRelationInput[]
+> = {
+  client: (dir) => [{ client: byNormalizedName(dir) }, byStart],
+  professional: (dir) => [{ professional: byNormalizedName(dir) }, byStart],
+  service: (dir) => [{ service: byNormalizedName(dir) }, byStart],
+  period: (dir) => [{ startDate: dir }],
+  status: (dir) => [activeFlagFirst(dir), { client: byNormalizedName("asc") }],
+};
 
 type RecurringAppointmentWithDetails = Prisma.RecurringAppointmentGetPayload<
   typeof withDetails
@@ -396,6 +420,8 @@ export class RecurringAppointmentService {
       professionalId,
       clientId,
       isActive,
+      sortBy,
+      sortDir,
     }: FindRecurringAppointmentsQueryDto,
     companyId: string,
   ): Promise<PaginatedResult<RecurringAppointmentResponse>> {
@@ -410,9 +436,9 @@ export class RecurringAppointmentService {
       this.prisma.recurringAppointment.findMany({
         where,
         ...withDetails,
-        // O id desempata recorrências com o mesmo início: sem ele, a paginação
-        // pode repetir ou pular itens entre uma página e outra.
-        orderBy: [{ startDate: "asc" }, { id: "asc" }],
+        // Sem coluna pedida, pelo período (o histórico do cliente usa essa
+        // ordem). O id desempata, para a paginação não repetir nem pular itens.
+        orderBy: buildOrderBy(RECURRING_ORDER, sortBy, sortDir, "period"),
         skip: (page - 1) * limit,
         take: limit,
       }),
