@@ -31,6 +31,7 @@ import {
   RecurringAppointmentResponseDto,
 } from "./dto/recurring-appointment-response.dto";
 import { LeaveClassGroupDto } from "./dto/leave-class-group.dto";
+import { ChangeClassGroupDto } from "./dto/change-class-group.dto";
 import {
   ReplaceInClassGroupDto,
   RescheduleAppointmentDto,
@@ -127,6 +128,23 @@ export class RecurringAppointmentController {
     @CurrentUser() currentUser: AuthenticatedUser,
   ) {
     return this.recurringAppointmentService.leaveClassGroup(
+      id,
+      dto,
+      currentUser.companyId,
+    );
+  }
+
+  // Troca de turma (só o ADMIN): as aulas futuras vão para a outra turma do
+  // mesmo serviço, nos dias novos da mesma semana.
+  @Patch(":id/change-class")
+  @Roles(UserType.ADMIN)
+  @ApiOkResponse({ type: RecurringAppointmentResponseDto })
+  changeClassGroup(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: ChangeClassGroupDto,
+    @CurrentUser() currentUser: AuthenticatedUser,
+  ) {
+    return this.recurringAppointmentService.changeClassGroup(
       id,
       dto,
       currentUser.companyId,

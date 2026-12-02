@@ -31,7 +31,8 @@ describe("RecurringAppointmentService", () => {
       (arg: Promise<unknown>[] | ((tx: unknown) => Promise<unknown>)) =>
         typeof arg === "function" ? arg(prismaMock) : Promise.all(arg),
     ),
-    appointment: { aggregate: vi.fn() },
+    appointment: { aggregate: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
+    classGroup: { findFirst: vi.fn() },
     recurringAppointment: {
       create: vi.fn(),
       findMany: vi.fn(),
@@ -1328,6 +1329,195 @@ describe("RecurringAppointmentService", () => {
       expect(
         paymentServiceMock.createPendingForAppointments,
       ).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("changeClassGroup (troca de turma)", () => {
+    // Terça 14h na turma 1 → quinta 15h na turma 2 (fuso UTC nos testes).
+    const inClass = {
+      ...stored,
+      classGroupId: "group-1",
+      classLeftAt: null,
+    };
+    const thursday = [
+      { weekDay: "THURSDAY" as const, startTime: "15:00", endTime: "16:00" },
+    ];
+    const tuesday = (id: string, iso: string) => ({
+      id,
+      clientId: "client-1",
+      serviceId: "service-1",
+      startAt: new Date(iso),
+    });
+
+    beforeEach(() => {
+      prismaMock.recurringAppointment.findFirst.mockResolvedValue(inClass);
+      prismaMock.recurringAppointment.update.mockResolvedValue({
+        ...inClass,
+        classGroupId: "group-2",
+      });
+      prismaMock.classGroup.findFirst.mockResolvedValue({
+        professionalId: "professional-2",
+      });
+      prismaMock.appointment.findMany.mockResolvedValue([
+        tuesday("a-06", "2026-10-06T14:00:00.000Z"),
+        tuesday("a-13", "2026-10-13T14:00:00.000Z"),
+      ]);
+      classSessionServiceMock.resolveClassGroupSlot.mockImplementation(
+        (_id: string, { startAt }: { startAt: Date }) => ({ startAt }),
+      );
+      classSessionServiceMock.reserveSeat.mockResolvedValue({
+        id: "session-new",
+        professionalId: "professional-2",
+      });
+    });
+
+    it("leva as aulas futuras da turma antiga para o dia novo da mesma semana e grava a turma nova", async () => {
+      await recurringService.changeClassGroup(
+        "recurring-1",
+        { classGroupId: "group-2", days: thursday },
+        COMPANY_ID,
+      );
+
+      // Só as aulas futuras ainda na turma antiga.
+      expect(prismaMock.appointment.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            recurringAppointmentId: "recurring-1",
+            classSession: { classGroupId: "group-1" },
+          }) as unknown,
+        }),
+      );
+      // Mesmo agendamento, na quinta da mesma semana, na sessão da turma nova.
+      expect(
+        appointmentServiceMock.rescheduleFromRecurrence,
+      ).toHaveBeenCalledWith(
+        prismaMock,
+        expect.objectContaining({ id: "a-06" }),
+        new Date("2026-10-08T15:00:00.000Z"),
+        {
+          classSession: { id: "session-new", professionalId: "professional-2" },
+        },
+      );
+      expect(paymentServiceMock.moveDueDate).toHaveBeenCalledTimes(2);
+      expect(prismaMock.recurringAppointment.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: "recurring-1" },
+          data: expect.objectContaining({
+            classGroupId: "group-2",
+            professionalId: "professional-2",
+            days: expect.objectContaining({ deleteMany: {} }) as unknown,
+          }) as unknown,
+        }),
+      );
+      expect(prismaMock.appointment.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("cancela pela clínica a aula sem dia novo no período (fica para reposição no plano)", async () => {
+      prismaMock.recurringAppointment.findFirst.mockResolvedValue({
+        ...inClass,
+        endDate: new Date("2026-10-07"),
+      });
+
+      await recurringService.changeClassGroup(
+        "recurring-1",
+        { classGroupId: "group-2", days: thursday },
+        COMPANY_ID,
+      );
+
+      // Terça 06/10 → quinta 08/10, depois do fim (07/10).
+      expect(prismaMock.appointment.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: ["a-06", "a-13"] } },
+        data: expect.objectContaining({
+          status: "CANCELLED",
+          cancelReason: "CLASS_LEFT",
+        }) as unknown,
+      });
+      expect(paymentServiceMock.cancelPendingForRecurrence).toHaveBeenCalled();
+      expect(
+        appointmentServiceMock.rescheduleFromRecurrence,
+      ).not.toHaveBeenCalled();
+    });
+
+    it("na mesma turma, troca só os dias (o profissional continua)", async () => {
+      prismaMock.classGroup.findFirst.mockResolvedValue({
+        professionalId: "professional-1",
+      });
+
+      await recurringService.changeClassGroup(
+        "recurring-1",
+        { classGroupId: "group-1", days: thursday },
+        COMPANY_ID,
+      );
+
+      expect(
+        appointmentServiceMock.rescheduleFromRecurrence,
+      ).toHaveBeenCalledTimes(2);
+      expect(prismaMock.recurringAppointment.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            classGroupId: "group-1",
+            professionalId: "professional-1",
+          }) as unknown,
+        }),
+      );
+    });
+
+    it("leva a data da aula no erro (ex.: sessão cheia)", async () => {
+      classSessionServiceMock.reserveSeat.mockRejectedValueOnce(
+        new ConflictException("A sessão está cheia (4 vagas)"),
+      );
+
+      await expect(
+        recurringService.changeClassGroup(
+          "recurring-1",
+          { classGroupId: "group-2", days: thursday },
+          COMPANY_ID,
+        ),
+      ).rejects.toThrow("Aula de 08/10/2026 às 15:00: A sessão está cheia");
+    });
+
+    it.each([
+      [
+        "a mesma turma com os mesmos dias",
+        { classGroupId: "group-1", days: dto.days },
+        "Mude a turma ou algum dos dias",
+      ],
+      [
+        "outra quantidade de dias",
+        { classGroupId: "group-2", days: [...thursday, ...dto.days] },
+        "Escolha 1 dia na turma nova",
+      ],
+    ])("recusa %s, sem mexer em nada", async (_caso, input, message) => {
+      await expect(
+        recurringService.changeClassGroup("recurring-1", input, COMPANY_ID),
+      ).rejects.toThrow(message);
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("recusa quem não está em turma ou já saiu dela", async () => {
+      prismaMock.recurringAppointment.findFirst.mockResolvedValueOnce({
+        ...stored,
+        classGroupId: null,
+      });
+      await expect(
+        recurringService.changeClassGroup(
+          "recurring-1",
+          { classGroupId: "group-2", days: thursday },
+          COMPANY_ID,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      prismaMock.recurringAppointment.findFirst.mockResolvedValueOnce({
+        ...inClass,
+        classLeftAt: new Date("2026-09-20"),
+      });
+      await expect(
+        recurringService.changeClassGroup(
+          "recurring-1",
+          { classGroupId: "group-2", days: thursday },
+          COMPANY_ID,
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
     });
   });
 });
