@@ -33,7 +33,13 @@ describe("PeopleService", () => {
       findFirst: vi.fn(),
       count: vi.fn(),
       update: vi.fn(),
+      findUniqueOrThrow: vi.fn(),
+      delete: vi.fn(),
     },
+    // Apagados junto com o cliente na exclusão definitiva (purge).
+    contact: { deleteMany: vi.fn() },
+    address: { deleteMany: vi.fn() },
+    portalAccessLink: { deleteMany: vi.fn() },
   };
 
   const storageMock = { save: vi.fn(), remove: vi.fn() };
@@ -54,6 +60,16 @@ describe("PeopleService", () => {
     email: null,
   };
   const principalAddress = { id: "address-1", street: "Rua da Bahia" };
+  // Contagem de vínculos do cliente (deletable): sem nenhum.
+  const noLinks = {
+    _count: {
+      appointmentsAsClient: 0,
+      recurringAsClient: 0,
+      clientPlans: 0,
+      productSales: 0,
+      anamnesesAsClient: 0,
+    },
+  };
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -368,7 +384,7 @@ describe("PeopleService", () => {
 
     it("deve combinar o escopo da empresa com os filtros", async () => {
       prismaMock.people.findMany.mockResolvedValue([
-        { ...people, contacts: [principalContact] },
+        { ...people, contacts: [principalContact], ...noLinks },
       ]);
       prismaMock.people.count.mockResolvedValue(1);
 
@@ -392,7 +408,7 @@ describe("PeopleService", () => {
         },
       });
       expect(result).toEqual({
-        items: [{ ...people, principalContact }],
+        items: [{ ...people, principalContact, deletable: false }],
         total: 1,
         page: 1,
         limit: 10,
@@ -401,7 +417,7 @@ describe("PeopleService", () => {
 
     it("deve trazer só o contato principal não excluído de cada pessoa", async () => {
       prismaMock.people.findMany.mockResolvedValue([
-        { ...people, contacts: [] },
+        { ...people, contacts: [], ...noLinks },
       ]);
       prismaMock.people.count.mockResolvedValue(1);
 
@@ -419,16 +435,25 @@ describe("PeopleService", () => {
             }) as unknown,
             // Categoria principal, para a coluna da listagem de fornecedores.
             expenseCategory: { select: { id: true, name: true } },
+            _count: expect.anything() as unknown,
           },
         }),
       );
-      expect(result.items).toEqual([{ ...people, principalContact: null }]);
+      expect(result.items).toEqual([
+        { ...people, principalContact: null, deletable: false },
+      ]);
     });
 
     it("deve listar ativas e inativas: não filtra por deletedAt", async () => {
       prismaMock.people.findMany.mockResolvedValue([
-        { ...people, contacts: [] },
-        { ...people, id: "2", deletedAt: new Date("2026-10-01"), contacts: [] },
+        { ...people, contacts: [], ...noLinks },
+        {
+          ...people,
+          id: "2",
+          deletedAt: new Date("2026-10-01"),
+          contacts: [],
+          ...noLinks,
+        },
       ]);
       prismaMock.people.count.mockResolvedValue(2);
 
@@ -467,12 +492,14 @@ describe("PeopleService", () => {
         ...people,
         contacts: [principalContact],
         addresses: [principalAddress],
+        ...noLinks,
       });
 
       await expect(peopleService.findDetail("1", COMPANY_ID)).resolves.toEqual({
         ...people,
         principalContact,
         principalAddress,
+        deletable: false,
       });
       expect(prismaMock.people.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -489,11 +516,13 @@ describe("PeopleService", () => {
         deletedAt,
         contacts: [],
         addresses: [],
+        ...noLinks,
       });
 
+      // Cliente inativo e sem vínculos: pode ser excluído de vez.
       await expect(
         peopleService.findDetail("1", COMPANY_ID),
-      ).resolves.toMatchObject({ deletedAt });
+      ).resolves.toMatchObject({ deletedAt, deletable: true });
     });
 
     it("deve devolver null quando não há principais marcados", async () => {
@@ -501,12 +530,14 @@ describe("PeopleService", () => {
         ...people,
         contacts: [],
         addresses: [],
+        ...noLinks,
       });
 
       await expect(peopleService.findDetail("1", COMPANY_ID)).resolves.toEqual({
         ...people,
         principalContact: null,
         principalAddress: null,
+        deletable: false,
       });
     });
 
@@ -714,6 +745,138 @@ describe("PeopleService", () => {
         where: { id: "1" },
         data: { deletedAt: anyDate, updatedAt: anyDate },
       });
+    });
+  });
+
+  describe("deletable (listagem)", () => {
+    const inactive = new Date("2026-10-01");
+    const list = async (row: Record<string, unknown>) => {
+      prismaMock.people.findMany.mockResolvedValue([
+        { ...people, contacts: [], ...noLinks, ...row },
+      ]);
+      prismaMock.people.count.mockResolvedValue(1);
+      const result = await peopleService.findAll(
+        { page: 1, limit: 10 },
+        COMPANY_ID,
+      );
+      return result.items[0].deletable;
+    };
+
+    it("só o cliente inativo e sem nenhum vínculo", async () => {
+      await expect(list({ deletedAt: inactive })).resolves.toBe(true);
+      // Ativo: precisa ser inativado antes.
+      await expect(list({})).resolves.toBe(false);
+      // Outro tipo de pessoa não é excluído de vez.
+      await expect(
+        list({ deletedAt: inactive, type: "PROFESSIONAL" }),
+      ).resolves.toBe(false);
+    });
+
+    it.each([
+      "appointmentsAsClient",
+      "recurringAsClient",
+      "clientPlans",
+      "productSales",
+      "anamnesesAsClient",
+    ])("com %s não pode ser excluído", async (link) => {
+      await expect(
+        list({
+          deletedAt: inactive,
+          _count: { ...noLinks._count, [link]: 1 },
+        }),
+      ).resolves.toBe(false);
+    });
+  });
+
+  describe("purge (exclusão definitiva do cliente)", () => {
+    // A transação com callback recebe o próprio prismaMock.
+    const tx = prismaMock;
+
+    beforeEach(() => {
+      tx.people.findUniqueOrThrow.mockResolvedValue(noLinks);
+    });
+
+    it("deve excluir o cliente inativo sem vínculos, com contatos, endereços, links e a foto", async () => {
+      prismaMock.people.findFirst.mockResolvedValue({
+        deletedAt: new Date("2026-10-01"),
+        photoUrl: "/uploads/people/foto.jpg",
+      });
+
+      await peopleService.purge("1", COMPANY_ID);
+
+      expect(prismaMock.people.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: "1", companyId: COMPANY_ID, type: "CLIENT" },
+        }),
+      );
+      expect(tx.contact.deleteMany).toHaveBeenCalledWith({
+        where: { peopleId: "1" },
+      });
+      expect(tx.address.deleteMany).toHaveBeenCalledWith({
+        where: { peopleId: "1" },
+      });
+      expect(tx.portalAccessLink.deleteMany).toHaveBeenCalledWith({
+        where: { peopleId: "1" },
+      });
+      expect(tx.people.delete).toHaveBeenCalledWith({ where: { id: "1" } });
+      expect(storageMock.remove).toHaveBeenCalledWith(
+        "/uploads/people/foto.jpg",
+      );
+    });
+
+    it("deve lançar NotFoundException para quem não é cliente da empresa", async () => {
+      prismaMock.people.findFirst.mockResolvedValue(null);
+
+      await expect(peopleService.purge("1", COMPANY_ID)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(tx.people.delete).not.toHaveBeenCalled();
+    });
+
+    it("deve pedir a inativação antes (409)", async () => {
+      prismaMock.people.findFirst.mockResolvedValue({
+        deletedAt: null,
+        photoUrl: null,
+      });
+
+      await expect(peopleService.purge("1", COMPANY_ID)).rejects.toThrow(
+        "Inative o cliente antes de excluí-lo",
+      );
+      expect(tx.people.delete).not.toHaveBeenCalled();
+    });
+
+    it("deve recusar o cliente com vínculos (409), sem apagar nada", async () => {
+      prismaMock.people.findFirst.mockResolvedValue({
+        deletedAt: new Date("2026-10-01"),
+        photoUrl: "/uploads/people/foto.jpg",
+      });
+      tx.people.findUniqueOrThrow.mockResolvedValue({
+        _count: { ...noLinks._count, appointmentsAsClient: 2 },
+      });
+
+      await expect(peopleService.purge("1", COMPANY_ID)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(tx.contact.deleteMany).not.toHaveBeenCalled();
+      expect(tx.people.delete).not.toHaveBeenCalled();
+      expect(storageMock.remove).not.toHaveBeenCalled();
+    });
+
+    it("deve transformar a chave estrangeira violada em 409", async () => {
+      prismaMock.people.findFirst.mockResolvedValue({
+        deletedAt: new Date("2026-10-01"),
+        photoUrl: null,
+      });
+      tx.people.delete.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError("Foreign key failed", {
+          code: "P2003",
+          clientVersion: "test",
+        }),
+      );
+
+      await expect(peopleService.purge("1", COMPANY_ID)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
     });
   });
 

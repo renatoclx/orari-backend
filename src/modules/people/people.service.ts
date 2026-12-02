@@ -9,7 +9,10 @@ import { ContactType, PeopleType } from "../../../generated/prisma/enums";
 import { buildOrderBy, type SortDir } from "../../common/sort/build-order-by";
 import { NAME_STATUS_ORDER, nullsLast } from "../../common/sort/common-orders";
 import { PaginatedResult } from "../../common/interfaces/paginated-result.interface";
-import { isUniqueConstraintViolation } from "../../prisma/prisma-errors";
+import {
+  isForeignKeyViolation,
+  isUniqueConstraintViolation,
+} from "../../prisma/prisma-errors";
 import { normalizeForSearch } from "../../common/text/normalize-for-search";
 import { detectImageExtension } from "../../common/storage/image-type";
 import { LocalFileStorage } from "../../common/storage/local-file-storage.service";
@@ -78,7 +81,39 @@ export type PeopleListItem = PublicPeople & {
   principalContact: PrincipalContact | null;
   /** Só no fornecedor: a categoria principal (nome para a listagem). */
   expenseCategory?: { id: string; name: string } | null;
+  /** Cliente inativo e sem nenhum vínculo: pode ser excluído de vez (ver purge). */
+  deletable: boolean;
 };
+
+// O que prende o cliente ao histórico da empresa: com qualquer um deles, ele
+// pode ficar inativo, mas não é excluído (ver purge).
+const CLIENT_LINKS = {
+  appointmentsAsClient: true,
+  recurringAsClient: true,
+  clientPlans: true,
+  productSales: true,
+  anamnesesAsClient: true,
+} as const;
+
+const LINKED_CLIENT =
+  "O cliente tem agendamentos, recorrências, pacotes, vendas ou fichas registradas: ele pode ficar inativo, mas não pode ser excluído";
+
+type ClientLinkCounts = Record<keyof typeof CLIENT_LINKS, number>;
+
+const hasLinks = (counts: ClientLinkCounts) =>
+  Object.values(counts).some((count) => count > 0);
+
+// Só o cliente inativo e sem vínculo é excluído de vez.
+function isDeletable(
+  people: { type: PeopleType; deletedAt: Date | null },
+  counts: ClientLinkCounts,
+): boolean {
+  return (
+    people.type === PeopleType.CLIENT &&
+    people.deletedAt !== null &&
+    !hasLinks(counts)
+  );
+}
 
 export type PeopleDetail = PeopleListItem & {
   principalAddress: PrincipalAddress | null;
@@ -248,6 +283,8 @@ export class PeopleService {
           contacts: principalContactQuery,
           // Categoria principal do fornecedor (coluna da listagem de fornecedores).
           expenseCategory: { select: { id: true, name: true } },
+          // Vínculos que impedem a exclusão definitiva (deletable).
+          _count: { select: CLIENT_LINKS },
         },
         orderBy: buildOrderBy(PEOPLE_ORDER, sortBy, sortDir, "name"),
         skip: (page - 1) * limit,
@@ -257,9 +294,10 @@ export class PeopleService {
     ]);
 
     return {
-      items: items.map(({ contacts, ...people }) => ({
+      items: items.map(({ contacts, _count, ...people }) => ({
         ...people,
         principalContact: contacts[0] ?? null,
+        deletable: isDeletable(people, _count),
       })),
       total,
       page,
@@ -283,6 +321,7 @@ export class PeopleService {
       include: {
         contacts: principalContactQuery,
         addresses: principalAddressQuery,
+        _count: { select: CLIENT_LINKS },
       },
     });
 
@@ -290,11 +329,12 @@ export class PeopleService {
       throw new NotFoundException("Pessoa não encontrada");
     }
 
-    const { contacts, addresses, ...rest } = people;
+    const { contacts, addresses, _count, ...rest } = people;
     return {
       ...rest,
       principalContact: contacts[0] ?? null,
       principalAddress: addresses[0] ?? null,
+      deletable: isDeletable(rest, _count),
     };
   }
 
@@ -410,6 +450,51 @@ export class PeopleService {
       where: { id },
       data: { deletedAt: now, updatedAt: now },
     });
+  }
+
+  /**
+   * Exclusão definitiva (business-rules/pessoas.md): só do cliente inativo sem
+   * agendamentos, recorrências, contratações, vendas nem fichas. Contatos,
+   * endereços e links de acesso ao portal são dele e saem junto. A conferência
+   * e a exclusão vão na mesma transação; se um vínculo surgir no meio, a chave
+   * estrangeira barra e a resposta também é 409. A foto é apagada depois.
+   */
+  async purge(id: string, companyId: string): Promise<void> {
+    const client = await this.prisma.people.findFirst({
+      where: { id, companyId, type: PeopleType.CLIENT },
+      select: { deletedAt: true, photoUrl: true },
+    });
+    if (!client) {
+      throw new NotFoundException("Cliente não encontrado");
+    }
+    if (!client.deletedAt) {
+      throw new ConflictException("Inative o cliente antes de excluí-lo");
+    }
+
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const counts = await tx.people.findUniqueOrThrow({
+          where: { id },
+          select: { _count: { select: CLIENT_LINKS } },
+        });
+        if (hasLinks(counts._count)) {
+          throw new ConflictException(LINKED_CLIENT);
+        }
+        await tx.contact.deleteMany({ where: { peopleId: id } });
+        await tx.address.deleteMany({ where: { peopleId: id } });
+        await tx.portalAccessLink.deleteMany({ where: { peopleId: id } });
+        await tx.people.delete({ where: { id } });
+      });
+    } catch (error) {
+      if (isForeignKeyViolation(error)) {
+        throw new ConflictException(LINKED_CLIENT);
+      }
+      throw error;
+    }
+
+    if (client.photoUrl) {
+      await this.storage.remove(client.photoUrl);
+    }
   }
 
   /**
