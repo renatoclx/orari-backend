@@ -5,6 +5,7 @@ import type { PaginatedResult } from "../../common/interfaces/paginated-result.i
 import { periodOf, type Period } from "../../common/time/report-period";
 import { PrismaService } from "../../prisma/prisma.service";
 import { CompanyService } from "../company/company.service";
+import { expectedFlexibleSessions } from "../client-plan/client-plan.calculations";
 import { localDateOf } from "../../common/time/time-zone";
 import type {
   PackagesEndingQueryDto,
@@ -250,7 +251,25 @@ export class PackagesReportService {
           },
           select: {
             status: true,
-            recurringAppointment: { select: { clientPlanId: true } },
+            recurringAppointment: {
+              select: { clientPlanId: true, weeklyQuota: true },
+            },
+          },
+        })
+      : [];
+    // Agendas "a combinar": o total é o previsto (cota × semanas do período).
+    const flexible = pageItems.length
+      ? await this.prisma.recurringAppointment.findMany({
+          where: {
+            companyId,
+            weeklyQuota: { not: null },
+            clientPlanId: { in: pageItems.map((item) => item.id) },
+          },
+          select: {
+            clientPlanId: true,
+            startDate: true,
+            endDate: true,
+            weeklyQuota: true,
           },
         })
       : [];
@@ -274,7 +293,23 @@ export class PackagesReportService {
             completed: sessions.filter(
               (row) => row.status === AppointmentStatus.COMPLETED,
             ).length,
-            total: sessions.length,
+            // Fixas: as aulas não canceladas; a combinar: as previstas.
+            total:
+              sessions.filter(
+                (row) => row.recurringAppointment?.weeklyQuota === null,
+              ).length +
+              flexible
+                .filter((schedule) => schedule.clientPlanId === contract.id)
+                .reduce(
+                  (total, schedule) =>
+                    total +
+                    expectedFlexibleSessions(
+                      schedule.startDate,
+                      schedule.endDate ?? schedule.startDate,
+                      schedule.weeklyQuota!,
+                    ),
+                  0,
+                ),
           },
         };
       }),

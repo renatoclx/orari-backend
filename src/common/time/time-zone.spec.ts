@@ -6,6 +6,7 @@ import {
   toZonedParts,
   weekDayIndexOf,
   zonedToUtc,
+  zonedWeekOf,
 } from "./time-zone";
 
 const SP = "America/Sao_Paulo";
@@ -96,6 +97,25 @@ describe("time-zone", () => {
       expect(localDateOf(instant, SP)).toEqual(
         new Date(Date.UTC(2026, 10, 15)),
       );
+    });
+  });
+
+  describe("zonedWeekOf", () => {
+    it("vai da segunda 00:00 à segunda seguinte, no relógio da empresa", () => {
+      // Quarta, 02/12/2026 às 22h em São Paulo (já é quinta em UTC).
+      expect(
+        zonedWeekOf(new Date("2026-12-03T01:00:00.000Z"), "America/Sao_Paulo"),
+      ).toEqual({
+        gte: new Date("2026-11-30T03:00:00.000Z"),
+        lt: new Date("2026-12-07T03:00:00.000Z"),
+      });
+    });
+
+    it("domingo ainda é da semana que começou na segunda anterior", () => {
+      expect(
+        zonedWeekOf(new Date("2026-12-06T23:00:00.000Z"), "America/Sao_Paulo")
+          .gte,
+      ).toEqual(new Date("2026-11-30T03:00:00.000Z"));
     });
   });
 });

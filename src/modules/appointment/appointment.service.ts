@@ -1235,6 +1235,11 @@ export class AppointmentService {
     db: PrismaClientLike,
     { note, ...data }: ClassSessionAppointmentData,
     clientIds: string[],
+    /**
+     * Aluno com plano "a combinar" do serviço: a aula entra na agenda dele
+     * (sessão de pacote, sem cobrança própria). Os demais são avulsos.
+     */
+    planScheduleOf: Map<string, string> = new Map(),
   ): Promise<void> {
     this.ensureIsNotInThePast(data.startAt);
 
@@ -1243,6 +1248,7 @@ export class AppointmentService {
         ...data,
         clientId,
         note: note ?? null,
+        recurringAppointmentId: planScheduleOf.get(clientId) ?? null,
       })),
     });
   }

@@ -104,6 +104,23 @@ export function calculateDueDates(firstDueDate: Date, count: number): Date[] {
   });
 }
 
+/**
+ * Aulas previstas de uma agenda "a combinar" (sem dias fixos): a cota semanal
+ * ao longo do período, arredondada. É o que a agenda de dias fixos geraria em
+ * média (ex.: 6 meses, 2 por semana → 52), e é fixa desde a contratação:
+ * entra na conta do valor da sessão (comissão) e no "X de Y" dos relatórios.
+ * Datas puras (coluna `date`), os dois dias incluídos.
+ */
+export function expectedFlexibleSessions(
+  startDate: Date,
+  endDate: Date,
+  weeklyQuota: number,
+): number {
+  const days =
+    Math.round((endDate.getTime() - startDate.getTime()) / 86_400_000) + 1;
+  return Math.max(0, Math.round((days * weeklyQuota) / 7));
+}
+
 // Percentual de 0 a 100 aplicado como desconto (10 → paga 90%).
 function applyDiscount(value: Decimal, percent: Decimal): Decimal {
   return value.times(new Decimal(100).minus(percent)).dividedBy(100);

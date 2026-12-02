@@ -42,6 +42,8 @@ describe("ClassSessionService", () => {
     $queryRaw: vi.fn(),
     appointment: { count: vi.fn(), findFirst: vi.fn(), findMany: vi.fn() },
     classSession: { create: vi.fn(), update: vi.fn() },
+    // Agendas "a combinar" dos alunos (planLessons); sem nenhuma, avulsos.
+    recurringAppointment: { findMany: vi.fn() },
   };
   const prismaMock = {
     $transaction: vi.fn((fn: (tx: typeof txMock) => unknown) => fn(txMock)),
@@ -95,6 +97,7 @@ describe("ClassSessionService", () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    txMock.recurringAppointment.findMany.mockResolvedValue([]);
     serviceServiceMock.findActive.mockResolvedValue({
       duration: 50,
       allowsClasses: true,
@@ -185,7 +188,12 @@ describe("ClassSessionService", () => {
       ).toHaveBeenCalledWith(txMock, data, ["client-1", "client-2"]);
       expect(
         appointmentServiceMock.createManyInClassSession,
-      ).toHaveBeenCalledWith(txMock, data, ["client-1", "client-2"]);
+      ).toHaveBeenCalledWith(
+        txMock,
+        data,
+        ["client-1", "client-2"],
+        expect.any(Map),
+      );
       expect(result).toMatchObject({ id: "session-1", occupied: 0 });
     });
 
@@ -261,10 +269,63 @@ describe("ClassSessionService", () => {
       });
       expect(
         appointmentServiceMock.createManyInClassSession,
-      ).toHaveBeenCalledWith(txMock, expect.anything(), [
-        "client-1",
-        "client-2",
-      ]);
+      ).toHaveBeenCalledWith(
+        txMock,
+        expect.anything(),
+        ["client-1", "client-2"],
+        expect.any(Map),
+      );
+    });
+
+    describe("plano a combinar", () => {
+      beforeEach(() => {
+        txMock.recurringAppointment.findMany.mockResolvedValue([
+          { id: "flex-1", clientId: "client-1", weeklyQuota: 2 },
+        ]);
+      });
+
+      it("com cota livre na semana, a aula entra pela agenda do plano (sem cobrança)", async () => {
+        // 1ª contagem: aulas do plano na semana; 2ª: vagas ocupadas na sessão.
+        txMock.appointment.count
+          .mockResolvedValueOnce(1)
+          .mockResolvedValueOnce(0);
+
+        await enroll(["client-1", "client-2"]);
+
+        // Só a agenda ativa do mesmo serviço, cobrindo a data, de plano não cancelado.
+        expect(txMock.recurringAppointment.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: expect.objectContaining({
+              clientId: { in: ["client-1", "client-2"] },
+              serviceId: "service-1",
+              weeklyQuota: { not: null },
+              isActive: true,
+              clientPlan: { cancelledAt: null },
+            }) as unknown,
+          }),
+        );
+        const [, , , planOf] = appointmentServiceMock.createManyInClassSession
+          .mock.calls[0] as [unknown, unknown, unknown, Map<string, string>];
+        expect([...planOf]).toEqual([["client-1", "flex-1"]]);
+      });
+
+      it("com a cota cheia, recusa o aluno e não grava ninguém", async () => {
+        txMock.appointment.count.mockResolvedValueOnce(2);
+
+        const body = await responseOf(enroll(["client-1"]));
+
+        expect(body).toMatchObject({
+          errors: [
+            {
+              clientId: "client-1",
+              message: "Já usou as 2 aulas do plano nesta semana",
+            },
+          ],
+        });
+        expect(
+          appointmentServiceMock.createManyInClassSession,
+        ).not.toHaveBeenCalled();
+      });
     });
 
     it("sem vagas para todos: informa as livres e as pedidas (409)", async () => {
@@ -354,9 +415,12 @@ describe("ClassSessionService", () => {
       expect(prismaMock.classGroup.findUniqueOrThrow).not.toHaveBeenCalled();
       expect(
         appointmentServiceMock.createManyInClassSession,
-      ).toHaveBeenCalledWith(txMock, containing({ overBooking: true }), [
-        "client-1",
-      ]);
+      ).toHaveBeenCalledWith(
+        txMock,
+        containing({ overBooking: true }),
+        ["client-1"],
+        expect.any(Map),
+      );
     });
 
     it("sessão de outra empresa responde 404", async () => {

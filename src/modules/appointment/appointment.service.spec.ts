@@ -2028,8 +2028,18 @@ describe("AppointmentService", () => {
 
         expect(prismaMock.appointment.createMany).toHaveBeenCalledWith({
           data: [
-            { ...data, clientId: "client-1", note: "x" },
-            { ...data, clientId: "client-2", note: "x" },
+            {
+              ...data,
+              clientId: "client-1",
+              note: "x",
+              recurringAppointmentId: null,
+            },
+            {
+              ...data,
+              clientId: "client-2",
+              note: "x",
+              recurringAppointmentId: null,
+            },
           ],
         });
       });

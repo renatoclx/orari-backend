@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  expectedFlexibleSessions,
   calculateDueDates,
   calculateEndDate,
   calculatePlanPricing,
@@ -159,5 +160,26 @@ describe("calculateDueDates", () => {
     expect(days(calculateDueDates(day("2026-10-20"), 1))).toEqual([
       "2026-10-20",
     ]);
+  });
+});
+
+describe("expectedFlexibleSessions", () => {
+  it("a cota semanal ao longo do período, arredondada", () => {
+    // 11/11/2026 a 10/05/2027: 181 dias; 2 por semana → 51,7 → 52.
+    expect(
+      expectedFlexibleSessions(
+        new Date("2026-11-11"),
+        new Date("2027-05-10"),
+        2,
+      ),
+    ).toBe(52);
+    // Um mês de 30 dias, 1 por semana → 4,3 → 4.
+    expect(
+      expectedFlexibleSessions(
+        new Date("2026-12-01"),
+        new Date("2026-12-30"),
+        1,
+      ),
+    ).toBe(4);
   });
 });

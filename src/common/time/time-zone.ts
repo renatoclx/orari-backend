@@ -129,3 +129,31 @@ export function localDateOf(instant: Date, timeZone: string): Date {
 
   return new Date(Date.UTC(year, month - 1, day));
 }
+
+/**
+ * Semana (segunda 00:00 até a segunda seguinte) em que o instante cai, no
+ * relógio da empresa, como filtro de instantes: `gte` <= início < `lt`.
+ */
+export function zonedWeekOf(
+  instant: Date,
+  timeZone: string,
+): { gte: Date; lt: Date } {
+  const local = toZonedParts(instant, timeZone);
+  const sinceMonday = (weekDayIndexOf(local) + 6) % 7;
+  const midnight = (offset: number) => {
+    const date = new Date(
+      Date.UTC(local.year, local.month - 1, local.day - sinceMonday + offset),
+    );
+    return zonedToUtc(
+      {
+        year: date.getUTCFullYear(),
+        month: date.getUTCMonth() + 1,
+        day: date.getUTCDate(),
+        hours: 0,
+        minutes: 0,
+      },
+      timeZone,
+    );
+  };
+  return { gte: midnight(0), lt: midnight(7) };
+}

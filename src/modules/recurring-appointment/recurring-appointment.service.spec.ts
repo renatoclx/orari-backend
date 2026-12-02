@@ -1301,6 +1301,69 @@ describe("RecurringAppointmentService", () => {
       });
     });
 
+    it("a agenda a combinar só grava a agenda: sem dias, sem aulas e com a cota", async () => {
+      serviceServiceMock.findActive.mockResolvedValueOnce({
+        name: "Pilates",
+        duration: 60,
+        price: 100,
+        allowsClasses: true,
+      });
+
+      await recurringService.createForClientPlan(
+        prismaMock as never,
+        {
+          clientPlanId: "client-plan-1",
+          clientId: "client-1",
+          professionalId: "professional-1",
+          serviceId: "service-1",
+          startDate: new Date("2026-10-01"),
+          endDate: new Date("2026-10-31"),
+          weeklyQuota: 2,
+        },
+        COMPANY_ID,
+        "UTC",
+      );
+
+      expect(prismaMock.recurringAppointment.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            clientPlanId: "client-plan-1",
+            weeklyQuota: 2,
+            companyId: COMPANY_ID,
+          }) as unknown,
+        }),
+      );
+      expect(
+        appointmentServiceMock.createFromRecurrence,
+      ).not.toHaveBeenCalled();
+    });
+
+    it("recusa a agenda a combinar de serviço que não aceita turma", async () => {
+      serviceServiceMock.findActive.mockResolvedValueOnce({
+        name: "Massagem",
+        duration: 60,
+        price: 100,
+        allowsClasses: false,
+      });
+
+      await expect(
+        recurringService.createForClientPlan(
+          prismaMock as never,
+          {
+            clientPlanId: "client-plan-1",
+            clientId: "client-1",
+            professionalId: "professional-1",
+            serviceId: "service-1",
+            startDate: new Date("2026-10-01"),
+            endDate: new Date("2026-10-31"),
+            weeklyQuota: 2,
+          },
+          COMPANY_ID,
+          "UTC",
+        ),
+      ).rejects.toThrow("o serviço precisa aceitar turmas");
+    });
+
     it("a agenda de plano também pode ser encaixada na turma", async () => {
       await recurringService.createForClientPlan(
         prismaMock as never,
