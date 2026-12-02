@@ -1,20 +1,30 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { Appointment, Prisma } from "../../../generated/prisma/client";
 import { Decimal } from "../../../generated/prisma/internal/prismaNamespace";
-import { PeopleType, WeekDay } from "../../../generated/prisma/enums";
+import {
+  AppointmentCancelReason,
+  AppointmentStatus,
+  PeopleType,
+  WeekDay,
+} from "../../../generated/prisma/enums";
 import {
   APPOINTMENT_EVENTS,
   type AppointmentEvent,
 } from "../../common/events/appointment-events";
 import { PaginatedResult } from "../../common/interfaces/paginated-result.interface";
 import { formatTimeOfDay, parseTimeOfDay } from "../../common/time/time-of-day";
-import { toZonedParts } from "../../common/time/time-zone";
+import {
+  localDateOf,
+  toZonedParts,
+  zonedToUtc,
+} from "../../common/time/time-zone";
 import { isRecordNotFound } from "../../prisma/prisma-errors";
 import { PrismaService } from "../../prisma/prisma.service";
 import { LONG_TRANSACTION_TIMEOUT_MS } from "../../prisma/transaction-options";
@@ -22,13 +32,18 @@ import { AppointmentService } from "../appointment/appointment.service";
 import { CompanyService } from "../company/company.service";
 import { SettlePaymentsDto } from "../payment/dto/settle-payments.dto";
 import { PaymentService } from "../payment/payment.service";
-import { ClassSessionService } from "../class-group/class-session.service";
+import {
+  ClassSessionService,
+  type ClassGroupSlot,
+} from "../class-group/class-session.service";
 import { PeopleService } from "../people/people.service";
 import { ServiceService } from "../service/service.service";
 import { CreateRecurringAppointmentDto } from "./dto/create-recurring-appointment.dto";
 import { FindRecurringAppointmentsQueryDto } from "./dto/find-recurring-appointments-query.dto";
 import { RecurringDayDto } from "./dto/recurring-day.dto";
 import { LeaveClassGroupDto } from "./dto/leave-class-group.dto";
+import { ChangeClassGroupDto } from "./dto/change-class-group.dto";
+import { planClassChange } from "./class-change";
 import {
   ReplaceInClassGroupDto,
   RescheduleAppointmentDto,
@@ -620,6 +635,235 @@ export class RecurringAppointmentService {
     });
 
     return this.toResponse(updated);
+  }
+
+  /**
+   * Troca de turma ou de dias (business-rules/turmas.md): o aluno passa para
+   * outra turma do mesmo serviço, ou para outros dias da mesma turma, com a
+   * mesma quantidade de dias. As aulas futuras da turma
+   * antiga mudam de lugar (o mesmo agendamento, com o pagamento junto) para o
+   * dia novo da mesma semana; a que não tem para onde ir é cancelada pela
+   * clínica (no plano, fica para reposição). A recorrência passa a ter a turma,
+   * os dias e o profissional novos; as aulas passadas ficam como estão. Tudo ou
+   * nada: sem vaga em alguma data, nada muda e o erro diz a data.
+   */
+  async changeClassGroup(
+    id: string,
+    { classGroupId, days, from }: ChangeClassGroupDto,
+    companyId: string,
+  ): Promise<RecurringAppointmentResponse> {
+    const current = await this.findOne(id, companyId);
+    if (!current.isActive) {
+      throw new BadRequestException("Recorrência cancelada não troca de turma");
+    }
+    if (!current.classGroupId) {
+      throw new BadRequestException(
+        "A recorrência não está encaixada numa turma",
+      );
+    }
+    if (current.classLeftAt) {
+      throw new ConflictException("O aluno já saiu da turma");
+    }
+    // Na mesma turma, a troca é de dias: com os mesmos dias, não há o que mudar.
+    const sameClassGroup = classGroupId === current.classGroupId;
+    const sameDays =
+      days.length === current.days.length &&
+      days.every((day) =>
+        current.days.some(
+          (other) =>
+            other.weekDay === day.weekDay && other.startTime === day.startTime,
+        ),
+      );
+    if (sameClassGroup && sameDays) {
+      throw new BadRequestException("Mude a turma ou algum dos dias");
+    }
+    // Os dias se casam um a um: a frequência não muda (no plano, é a contratada).
+    if (days.length !== current.days.length) {
+      const count = current.days.length;
+      throw new BadRequestException(
+        `Escolha ${count} ${count === 1 ? "dia" : "dias"} na turma nova, a mesma quantidade de hoje`,
+      );
+    }
+
+    const target = await this.prisma.classGroup.findFirst({
+      where: { id: classGroupId, companyId },
+      select: { professionalId: true },
+    });
+    if (!target) {
+      throw new NotFoundException("Turma não encontrada");
+    }
+    const service = await this.serviceService.findActive(
+      current.serviceId,
+      companyId,
+    );
+    this.ensureDaysAreValid(days, service.duration);
+    // Mesmo serviço, turma ativa e dias que são horários dela.
+    await this.classSessionService.ensureRecurrenceFitsClassGroup(
+      classGroupId,
+      {
+        serviceId: current.serviceId,
+        professionalId: target.professionalId,
+        days,
+      },
+      companyId,
+    );
+
+    const timeZone = await this.companyService.getTimeZone(companyId);
+    const now = new Date();
+    const start = this.changeStart(from, current, timeZone, now);
+
+    // Só as aulas futuras que ainda estão na turma antiga mudam de lugar.
+    const appointments = await this.prisma.appointment.findMany({
+      where: {
+        recurringAppointmentId: id,
+        companyId,
+        status: {
+          in: [AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED],
+        },
+        startAt: { gte: start },
+        classSession: { classGroupId: current.classGroupId },
+      },
+      orderBy: { startAt: "asc" },
+    });
+    const plan = planClassChange({
+      appointments,
+      oldDays: current.days,
+      newDays: days,
+      timeZone,
+      notBefore: start,
+      endDate: current.endDate,
+      sameClassGroup,
+    });
+
+    // Horários validados antes da transação (turma, funcionamento), cada um
+    // com a data da aula no erro.
+    const slots = new Map<string, ClassGroupSlot>();
+    for (const move of plan.moves) {
+      slots.set(
+        move.appointmentId,
+        await this.withLessonDate(move.startAt, timeZone, () =>
+          this.classSessionService.resolveClassGroupSlot(
+            classGroupId,
+            { serviceId: current.serviceId, startAt: move.startAt },
+            companyId,
+            timeZone,
+          ),
+        ),
+      );
+    }
+
+    const updated = await this.prisma.$transaction(
+      async (tx) => {
+        // A agenda vem antes das vagas (ver AppointmentService.lockAgenda).
+        await this.appointmentService.lockAgenda(tx, {
+          professionalIds: [target.professionalId],
+          clientIds: [current.clientId],
+        });
+
+        for (const move of plan.moves) {
+          const appointment = appointments.find(
+            (item) => item.id === move.appointmentId,
+          )!;
+          await this.withLessonDate(move.startAt, timeZone, async () => {
+            const classSession = await this.classSessionService.reserveSeat(
+              tx,
+              slots.get(move.appointmentId)!,
+              current.clientId,
+            );
+            await this.appointmentService.rescheduleFromRecurrence(
+              tx,
+              appointment,
+              move.startAt,
+              { classSession },
+            );
+            await this.paymentService.moveDueDate(
+              tx,
+              appointment.id,
+              move.startAt,
+              timeZone,
+            );
+          });
+        }
+
+        // Sem dia novo naquela semana: cancelada pela clínica, como na saída
+        // da turma (no plano, o motivo permite repor; na avulsa, a cobrança
+        // pendente sai junto).
+        if (plan.drops.length > 0) {
+          await tx.appointment.updateMany({
+            where: { id: { in: plan.drops } },
+            data: {
+              status: AppointmentStatus.CANCELLED,
+              cancelReason: AppointmentCancelReason.CLASS_LEFT,
+              updatedAt: now,
+            },
+          });
+          await this.paymentService.cancelPendingForRecurrence(tx, id, start);
+        }
+
+        return tx.recurringAppointment.update({
+          where: { id },
+          data: {
+            classGroupId,
+            professionalId: target.professionalId,
+            days: { deleteMany: {}, create: this.toDayRows(days) },
+            updatedAt: now,
+          },
+          ...withDetails,
+        });
+      },
+      { timeout: LONG_TRANSACTION_TIMEOUT_MS },
+    );
+
+    return this.toResponse(updated);
+  }
+
+  /**
+   * Início da troca: o começo do dia informado (no calendário da empresa) ou
+   * agora. Não pode ser no passado nem depois do fim da recorrência.
+   */
+  private changeStart(
+    from: Date | undefined,
+    { endDate }: Pick<RecurringAppointmentResponse, "endDate">,
+    timeZone: string,
+    now: Date,
+  ): Date {
+    if (!from) return now;
+    const day = toDateParts(from);
+    if (!isBeforeOrSameDay(toDateParts(localDateOf(now, timeZone)), day)) {
+      throw new BadRequestException(
+        "A troca não pode começar num dia que já passou",
+      );
+    }
+    if (endDate && !isBeforeOrSameDay(day, toDateParts(endDate))) {
+      throw new BadRequestException(
+        "A troca precisa começar dentro do período da recorrência",
+      );
+    }
+    const startOfDay = zonedToUtc({ ...day, hours: 0, minutes: 0 }, timeZone);
+    return startOfDay > now ? startOfDay : now;
+  }
+
+  // O erro de uma aula (sem vaga, conflito, fora do funcionamento) leva a data
+  // dela, para a clínica saber onde está o problema.
+  private async withLessonDate<T>(
+    startAt: Date,
+    timeZone: string,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      if (!(error instanceof HttpException)) throw error;
+      const { day, month, year, hours, minutes } = toZonedParts(
+        startAt,
+        timeZone,
+      );
+      const pad = (value: number) => String(value).padStart(2, "0");
+      throw new HttpException(
+        `Aula de ${pad(day)}/${pad(month)}/${year} às ${pad(hours)}:${pad(minutes)}: ${error.message}`,
+        error.getStatus(),
+      );
+    }
   }
 
   /**
