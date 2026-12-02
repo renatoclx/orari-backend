@@ -854,7 +854,12 @@ export class ClassSessionService {
         OR: [{ endDate: null }, { endDate: { gte: day } }],
         clientPlan: { cancelledAt: null },
       },
-      select: { id: true, clientId: true, weeklyQuota: true },
+      select: {
+        id: true,
+        clientId: true,
+        clientPlanId: true,
+        weeklyQuota: true,
+      },
     });
     if (schedules.length === 0) return { scheduleOf, refused };
 
@@ -862,9 +867,15 @@ export class ClassSessionService {
     const week = zonedWeekOf(session.startAt, timeZone);
 
     for (const schedule of schedules) {
+      // Conta as aulas a combinar do serviço no plano, não só desta agenda:
+      // quando a cota muda no meio da semana, a agenda de antes também conta.
       const used = await tx.appointment.count({
         where: {
-          recurringAppointmentId: schedule.id,
+          recurringAppointment: {
+            clientPlanId: schedule.clientPlanId,
+            serviceId: session.serviceId,
+            weeklyQuota: { not: null },
+          },
           status: OCCUPYING,
           startAt: week,
         },

@@ -26,7 +26,10 @@ import {
   ClientPlanPageDto,
   ClientPlanResponseDto,
 } from "./dto/client-plan-response.dto";
-import { CreateClientPlanDto } from "./dto/create-client-plan.dto";
+import {
+  ChangeClientPlanDto,
+  CreateClientPlanDto,
+} from "./dto/create-client-plan.dto";
 import { FindClientPlansQueryDto } from "./dto/find-client-plans-query.dto";
 
 // Sem DELETE: a contratação é cancelada, e o histórico fica.
@@ -69,6 +72,19 @@ export class ClientPlanController {
     @CurrentUser() currentUser: AuthenticatedUser,
   ) {
     return this.clientPlanService.findOne(id, currentUser.companyId);
+  }
+
+  // Troca de plano: a atual termina na véspera e a nova começa na data da
+  // troca. É uma alteração da contratação (ação "Edita").
+  @FeatureAction("edit")
+  @Post(":id/change")
+  @ApiOkResponse({ type: ClientPlanResponseDto })
+  changePlan(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: ChangeClientPlanDto,
+    @CurrentUser() currentUser: AuthenticatedUser,
+  ) {
+    return this.clientPlanService.changePlan(id, dto, currentUser.companyId);
   }
 
   // Cancela sem multa: encerra as agendas e, no mensal, as parcelas a vencer.

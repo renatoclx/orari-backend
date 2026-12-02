@@ -33,6 +33,10 @@ import {
 import { LeaveClassGroupDto } from "./dto/leave-class-group.dto";
 import { ChangeClassGroupDto } from "./dto/change-class-group.dto";
 import {
+  FixFlexibleDaysDto,
+  ReleaseToFlexibleDto,
+} from "./dto/plan-schedule-change.dto";
+import {
   ReplaceInClassGroupDto,
   RescheduleAppointmentDto,
 } from "./dto/reschedule-appointment.dto";
@@ -128,6 +132,38 @@ export class RecurringAppointmentController {
     @CurrentUser() currentUser: AuthenticatedUser,
   ) {
     return this.recurringAppointmentService.leaveClassGroup(
+      id,
+      dto,
+      currentUser.companyId,
+    );
+  }
+
+  // Agenda de plano (só o ADMIN): dias fixos passam a ser a combinar.
+  @Patch(":id/release-to-flexible")
+  @Roles(UserType.ADMIN)
+  @ApiOkResponse({ type: RecurringAppointmentResponseDto })
+  releaseToFlexible(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: ReleaseToFlexibleDto,
+    @CurrentUser() currentUser: AuthenticatedUser,
+  ) {
+    return this.recurringAppointmentService.releaseToFlexible(
+      id,
+      dto,
+      currentUser.companyId,
+    );
+  }
+
+  // Agenda a combinar de plano (só o ADMIN): parte da cota vira dias fixos.
+  @Patch(":id/fix-days")
+  @Roles(UserType.ADMIN)
+  @ApiOkResponse({ type: RecurringAppointmentResponseDto })
+  fixFlexibleDays(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: FixFlexibleDaysDto,
+    @CurrentUser() currentUser: AuthenticatedUser,
+  ) {
+    return this.recurringAppointmentService.fixFlexibleDays(
       id,
       dto,
       currentUser.companyId,

@@ -46,6 +46,8 @@ export class ClientPlanResponseDto {
   firstDueDate!: Date | null;
   /** Preenchido quando a contratação foi cancelada. */
   cancelledAt!: Date | null;
+  /** Troca de plano: a contratação que substituiu esta (termina na véspera da troca). */
+  replacedById!: string | null;
   createdAt!: Date;
   updatedAt!: Date | null;
   /** Mesmo que a pessoa tenha sido excluída depois, o nome continua aqui. */

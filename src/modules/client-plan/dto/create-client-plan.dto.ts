@@ -1,3 +1,4 @@
+import { OmitType } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import {
   ArrayMinSize,
@@ -58,3 +59,11 @@ export class CreateClientPlanDto {
   @Type(() => ClientPlanScheduleDto)
   schedules!: ClientPlanScheduleDto[];
 }
+
+/**
+ * Troca de plano: os dados da contratação nova, sem o cliente (é o da atual).
+ * O `startDate` é a data da troca (sem ele, hoje).
+ */
+export class ChangeClientPlanDto extends OmitType(CreateClientPlanDto, [
+  "clientId",
+] as const) {}

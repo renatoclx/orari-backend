@@ -11,7 +11,11 @@ import {
 } from "../../../generated/prisma/enums";
 import { PaginatedResult } from "../../common/interfaces/paginated-result.interface";
 import { formatTimeOfDay } from "../../common/time/time-of-day";
-import { localDateOf, zonedWeekOf } from "../../common/time/time-zone";
+import {
+  localDateOf,
+  zonedToUtc,
+  zonedWeekOf,
+} from "../../common/time/time-zone";
 import { PrismaService } from "../../prisma/prisma.service";
 import { LONG_TRANSACTION_TIMEOUT_MS } from "../../prisma/transaction-options";
 import { CompanyService } from "../company/company.service";
@@ -30,7 +34,10 @@ import {
   expectedFlexibleSessions,
 } from "./client-plan.calculations";
 import { ClientPlanScheduleDto } from "./dto/client-plan-schedule.dto";
-import { CreateClientPlanDto } from "./dto/create-client-plan.dto";
+import {
+  ChangeClientPlanDto,
+  CreateClientPlanDto,
+} from "./dto/create-client-plan.dto";
 import {
   ClientPlanStatus,
   FindClientPlansQueryDto,
@@ -59,6 +66,10 @@ const withDetails = {
         classGroupId: true,
         // Agenda "a combinar": aulas por semana (null = dias fixos).
         weeklyQuota: true,
+        // Período da agenda: a combinar pode começar ou terminar no meio da
+        // contratação, quando a agenda é alterada.
+        startDate: true,
+        endDate: true,
         service: {
           select: { id: true, name: true, color: true, duration: true },
         },
@@ -113,6 +124,22 @@ export type ClientPlanProgress = {
  * pagamentos pelo PaymentService, todos na mesma transação. As contas de
  * valores e datas ficam em client-plan.calculations.ts.
  */
+// Dias fixos das agendas de um serviço (a combinar não tem dias).
+function fixedDaysOf(schedules: { days?: unknown[] }[]): number {
+  return schedules.reduce(
+    (total, schedule) => total + (schedule.days ?? []).length,
+    0,
+  );
+}
+
+/** Cota semanal da agenda a combinar: a frequência menos os dias fixos. */
+export function flexibleQuota(
+  sessionsPerWeek: number,
+  schedules: { days?: unknown[] }[],
+): number {
+  return sessionsPerWeek - fixedDaysOf(schedules);
+}
+
 // Ordem por coluna da listagem. Cliente e plano pelo nome deles; no mesmo
 // cliente (ou plano), a contratação mais recente vem primeiro.
 const newestFirst = { startDate: "desc" as const };
@@ -139,6 +166,12 @@ export class ClientPlanService {
   async create(
     dto: CreateClientPlanDto,
     companyId: string,
+    // Troca de plano: encerra a antiga antes (libera os horários) e liga as
+    // duas depois, na mesma transação da contratação nova.
+    replacement?: {
+      before: (tx: Prisma.TransactionClient) => Promise<void>;
+      after: (tx: Prisma.TransactionClient, newId: string) => Promise<void>;
+    },
   ): Promise<ClientPlanResponse> {
     // Validações que só leem: rodam antes de abrir a transação.
     const plan = await this.planService.findOne(dto.planId, companyId);
@@ -164,6 +197,7 @@ export class ClientPlanService {
     // conflitar (ou o cliente/profissional for inválido), nada é gravado.
     const clientPlanId = await this.prisma.$transaction(
       async (tx) => {
+        await replacement?.before(tx);
         const clientPlan = await tx.clientPlan.create({
           data: {
             companyId,
@@ -192,10 +226,17 @@ export class ClientPlanService {
               clientId: dto.clientId,
               startDate,
               endDate,
-              // A combinar: a cota da semana é a frequência do plano.
+              // A combinar: a cota da semana é o que os dias fixos do serviço
+              // não cobrem da frequência do plano.
               weeklyQuota: schedule.flexible
-                ? plan.services.find((item) => item.id === schedule.serviceId)
-                    ?.sessionsPerWeek
+                ? flexibleQuota(
+                    plan.services.find(
+                      (item) => item.id === schedule.serviceId,
+                    )!.sessionsPerWeek,
+                    dto.schedules.filter(
+                      (item) => item.serviceId === schedule.serviceId,
+                    ),
+                  )
                 : undefined,
             },
             companyId,
@@ -213,6 +254,7 @@ export class ClientPlanService {
           })),
         );
 
+        await replacement?.after(tx, clientPlan.id);
         return clientPlan.id;
       },
       // Um plano longo gera centenas de agendamentos (ver transaction-options).
@@ -227,6 +269,95 @@ export class ClientPlanService {
    * serviços (agendamentos futuros viram CANCELLED) e, no mensal, cancela as
    * parcelas a vencer. No integral, o pagamento não muda: é feito no ato.
    */
+  /**
+   * Troca de plano: a contratação atual termina na véspera da data da troca e
+   * uma nova, do mesmo cliente, começa nela, tudo ou nada. As aulas da antiga a
+   * partir da troca são canceladas e, no mensal, as parcelas que vencem dali em
+   * diante também. A antiga fica marcada como trocada pela nova (não conta como
+   * cancelamento). No integral, o valor não usado é resolvido fora do sistema.
+   */
+  async changePlan(
+    id: string,
+    dto: ChangeClientPlanDto,
+    companyId: string,
+  ): Promise<ClientPlanResponse> {
+    const current = await this.findOne(id, companyId);
+    const timeZone = await this.companyService.getTimeZone(companyId);
+    const today = localDateOf(new Date(), timeZone);
+    const changeDate = dto.startDate ?? today;
+
+    if (current.cancelledAt) {
+      throw new BadRequestException("A contratação está cancelada");
+    }
+    if (current.replacedById) {
+      throw new BadRequestException("A contratação já foi trocada");
+    }
+    if (current.endDate < today) {
+      throw new BadRequestException("A contratação já terminou");
+    }
+    if (changeDate <= current.startDate) {
+      throw new BadRequestException(
+        "A troca precisa ser depois do início da contratação atual; antes de ela começar, cancele e faça uma nova",
+      );
+    }
+    if (changeDate > current.endDate) {
+      throw new BadRequestException(
+        "A troca precisa ser dentro do período da contratação atual",
+      );
+    }
+
+    const lastDay = new Date(changeDate.getTime() - 86_400_000);
+    const from = zonedToUtc(
+      {
+        year: changeDate.getUTCFullYear(),
+        month: changeDate.getUTCMonth() + 1,
+        day: changeDate.getUTCDate(),
+        hours: 0,
+        minutes: 0,
+      },
+      timeZone,
+    );
+
+    return this.create(
+      { ...dto, clientId: current.clientId, startDate: changeDate },
+      companyId,
+      {
+        before: async (tx) => {
+          // Só troca se ninguém trocou nem cancelou antes (dois pedidos juntos).
+          const { count } = await tx.clientPlan.updateMany({
+            where: { id, companyId, cancelledAt: null, replacedById: null },
+            data: { endDate: lastDay, updatedAt: new Date() },
+          });
+          if (count === 0) {
+            throw new BadRequestException(
+              "A contratação já foi trocada ou cancelada",
+            );
+          }
+          await this.recurringAppointmentService.endForClientPlanAt(
+            tx,
+            id,
+            lastDay,
+            from,
+            companyId,
+          );
+          if (current.billingType === PlanBillingType.MONTHLY) {
+            await this.paymentService.cancelUpcomingForClientPlan(
+              tx,
+              id,
+              changeDate,
+            );
+          }
+        },
+        after: async (tx, newId) => {
+          await tx.clientPlan.update({
+            where: { id },
+            data: { replacedById: newId },
+          });
+        },
+      },
+    );
+  }
+
   async cancel(id: string, companyId: string): Promise<ClientPlanResponse> {
     const clientPlan = await this.findOne(id, companyId);
     const timeZone = await this.companyService.getTimeZone(companyId);
@@ -326,9 +457,14 @@ export class ClientPlanService {
       for (const recurring of flexible) {
         weekUsed.set(
           recurring.id,
+          // As aulas a combinar do serviço (a agenda pode ter mudado na semana).
           await this.prisma.appointment.count({
             where: {
-              recurringAppointmentId: recurring.id,
+              recurringAppointment: {
+                clientPlanId: clientPlan.id,
+                serviceId: recurring.serviceId,
+                weeklyQuota: { not: null },
+              },
               status: { not: AppointmentStatus.CANCELLED },
               startAt: week,
             },
@@ -378,8 +514,8 @@ export class ClientPlanService {
           ? sum
           : sum +
             expectedFlexibleSessions(
-              row.startDate,
-              row.endDate,
+              recurring.startDate,
+              recurring.endDate ?? row.endDate,
               recurring.weeklyQuota,
             ),
       0,
@@ -427,19 +563,20 @@ export class ClientPlanService {
     schedules: ClientPlanScheduleDto[],
     plan: PlanResponse,
   ) {
-    // A agenda "a combinar" não tem dias nem turma, e é a única do serviço.
+    // A agenda "a combinar" não tem dias nem turma, e o serviço tem no máximo
+    // uma. Ela pode vir junto de dias fixos (agenda mista): completa a frequência.
     for (const schedule of schedules.filter((item) => item.flexible)) {
       if ((schedule.days ?? []).length > 0 || schedule.classGroupId) {
         throw new BadRequestException(
           "A agenda a combinar não tem dias nem turma: a turma é escolhida a cada aula",
         );
       }
-      const others = schedules.filter(
-        (item) => item.serviceId === schedule.serviceId,
+      const flexibles = schedules.filter(
+        (item) => item.serviceId === schedule.serviceId && item.flexible,
       );
-      if (others.length > 1) {
+      if (flexibles.length > 1) {
         throw new BadRequestException(
-          "Um serviço a combinar tem uma agenda só",
+          "Um serviço tem no máximo uma agenda a combinar",
         );
       }
     }
@@ -473,17 +610,20 @@ export class ClientPlanService {
     // A frequência do plano é exata: cada horário é um atendimento semanal (o
     // mesmo dia pode ter dois horários que não se sobrepõem), somando as agendas.
     for (const service of plan.services) {
-      // A combinar: a frequência é a cota da semana, não os dias.
-      if (
-        schedules.some(
-          (schedule) => schedule.serviceId === service.id && schedule.flexible,
-        )
-      ) {
+      const ofService = schedules.filter(
+        (schedule) => schedule.serviceId === service.id,
+      );
+      const days = fixedDaysOf(ofService);
+      // Com a combinar, os dias fixos ficam abaixo da frequência e a cota da
+      // semana é o que falta (ao menos uma aula).
+      if (ofService.some((schedule) => schedule.flexible)) {
+        if (days >= service.sessionsPerWeek) {
+          throw new BadRequestException(
+            `${service.name}: os dias fixos já completam a frequência; tire a agenda a combinar`,
+          );
+        }
         continue;
       }
-      const days = schedules
-        .filter((schedule) => schedule.serviceId === service.id)
-        .reduce((total, schedule) => total + schedule.days.length, 0);
       if (days !== service.sessionsPerWeek) {
         throw new BadRequestException(this.frequencyMessage(service));
       }

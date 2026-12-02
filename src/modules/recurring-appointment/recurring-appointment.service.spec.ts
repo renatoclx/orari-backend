@@ -33,6 +33,7 @@ describe("RecurringAppointmentService", () => {
     ),
     appointment: { aggregate: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
     classGroup: { findFirst: vi.fn() },
+    clientPlan: { findFirst: vi.fn() },
     recurringAppointment: {
       create: vi.fn(),
       findMany: vi.fn(),
@@ -1622,6 +1623,374 @@ describe("RecurringAppointmentService", () => {
           COMPANY_ID,
         ),
       ).rejects.toBeInstanceOf(ConflictException);
+    });
+  });
+  describe("endForClientPlanAt (troca de plano)", () => {
+    it("termina as agendas na véspera, encerra a que nem começou e cancela as aulas da troca em diante", async () => {
+      prismaMock.recurringAppointment.findMany.mockResolvedValueOnce([
+        { id: "fixed", startDate: new Date("2026-09-01") },
+        { id: "later", startDate: new Date("2026-10-20") },
+      ]);
+      const lastDay = new Date("2026-10-14");
+      const from = new Date("2026-10-15T00:00:00.000Z");
+
+      await recurringService.endForClientPlanAt(
+        prismaMock as never,
+        "client-plan-1",
+        lastDay,
+        from,
+        COMPANY_ID,
+      );
+
+      expect(prismaMock.recurringAppointment.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: ["later"] } },
+        data: { isActive: false, updatedAt: anyDate },
+      });
+      expect(prismaMock.recurringAppointment.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: ["fixed"] } },
+        data: { endDate: lastDay, updatedAt: anyDate },
+      });
+      for (const id of ["fixed", "later"]) {
+        expect(
+          appointmentServiceMock.cancelFutureFromRecurrence,
+        ).toHaveBeenCalledWith(prismaMock, id, from);
+      }
+    });
+  });
+
+  describe("agenda de plano: dias fixos ↔ a combinar", () => {
+    // Hoje (relógio fixo): quarta, 30/09/2026, em UTC.
+    const day = (weekDay: string, hhmm: string, end: string) => ({
+      id: `day-${weekDay}`,
+      recurringAppointmentId: "recurring-1",
+      weekDay,
+      startTime: new Date(`1970-01-01T${hhmm}:00.000Z`),
+      endTime: new Date(`1970-01-01T${end}:00.000Z`),
+    });
+    const planFixed = {
+      ...stored,
+      startDate: new Date("2026-09-01"),
+      clientPlanId: "client-plan-1",
+      weeklyQuota: null,
+      endDate: new Date("2027-03-31"),
+      days: [
+        day("TUESDAY", "14:00", "15:00"),
+        day("THURSDAY", "14:00", "15:00"),
+      ],
+    };
+    const flexibleRow = {
+      ...stored,
+      id: "flex-1",
+      clientPlanId: "client-plan-1",
+      weeklyQuota: 1,
+      startDate: new Date("2026-09-01"),
+      endDate: new Date("2027-03-31"),
+      days: [],
+    };
+
+    beforeEach(() => {
+      // Respostas "uma vez" de outro teste não podem sobrar para estes.
+      prismaMock.recurringAppointment.findFirst.mockReset();
+      prismaMock.recurringAppointment.findFirst.mockResolvedValue(stored);
+      prismaMock.recurringAppointment.create.mockReset();
+      prismaMock.recurringAppointment.create.mockResolvedValue(stored);
+      prismaMock.clientPlan.findFirst.mockReset();
+      prismaMock.clientPlan.findFirst.mockResolvedValue({
+        cancelledAt: null,
+        endDate: new Date("2027-03-31"),
+      });
+      serviceServiceMock.findActive.mockResolvedValue({
+        name: "Pilates",
+        duration: 60,
+        price: 100,
+        allowsClasses: true,
+      });
+    });
+
+    it("passa a terça para a combinar: cancela só as aulas futuras de terça e cria a cota de 1", async () => {
+      prismaMock.recurringAppointment.findFirst
+        .mockResolvedValueOnce(planFixed) // a agenda fixa
+        .mockResolvedValueOnce(null) // sem agenda a combinar ainda
+        .mockResolvedValueOnce(planFixed); // devolve a agenda
+      prismaMock.appointment.findMany.mockResolvedValueOnce([
+        { id: "tue", startAt: new Date("2026-10-06T14:00:00.000Z") },
+        { id: "thu", startAt: new Date("2026-10-08T14:00:00.000Z") },
+      ]);
+
+      await recurringService.releaseToFlexible(
+        "recurring-1",
+        {
+          days: [{ weekDay: "TUESDAY", startTime: "14:00", endTime: "15:00" }],
+        },
+        COMPANY_ID,
+      );
+
+      expect(prismaMock.appointment.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: ["tue"] } },
+        data: { status: "CANCELLED", updatedAt: anyDate },
+      });
+      // Fica só a quinta; a agenda continua ativa.
+      expect(prismaMock.recurringAppointment.update).toHaveBeenCalledWith({
+        where: { id: "recurring-1" },
+        data: {
+          days: {
+            deleteMany: {},
+            create: [
+              {
+                weekDay: "THURSDAY",
+                startTime: new Date("1970-01-01T14:00:00.000Z"),
+                endTime: new Date("1970-01-01T15:00:00.000Z"),
+              },
+            ],
+          },
+          updatedAt: anyDate,
+        },
+      });
+      expect(prismaMock.recurringAppointment.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            clientPlanId: "client-plan-1",
+            weeklyQuota: 1,
+            startDate: new Date("2026-09-30T00:00:00.000Z"),
+          }) as unknown,
+        }),
+      );
+    });
+
+    it("com agenda a combinar de antes: ela termina ontem, a nova começa hoje com a soma e leva as aulas encaixadas", async () => {
+      prismaMock.recurringAppointment.findFirst
+        .mockResolvedValueOnce(planFixed)
+        .mockResolvedValueOnce(flexibleRow)
+        .mockResolvedValueOnce(planFixed);
+      prismaMock.appointment.findMany.mockResolvedValueOnce([]);
+      prismaMock.recurringAppointment.create.mockResolvedValueOnce({
+        ...flexibleRow,
+        id: "flex-2",
+        weeklyQuota: 2,
+      });
+
+      await recurringService.releaseToFlexible(
+        "recurring-1",
+        {
+          days: [{ weekDay: "TUESDAY", startTime: "14:00", endTime: "15:00" }],
+        },
+        COMPANY_ID,
+      );
+
+      expect(prismaMock.recurringAppointment.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ weeklyQuota: 2 }) as unknown,
+        }),
+      );
+      expect(prismaMock.recurringAppointment.update).toHaveBeenCalledWith({
+        where: { id: "flex-1" },
+        data: {
+          endDate: new Date("2026-09-29T00:00:00.000Z"),
+          isActive: false,
+          updatedAt: anyDate,
+        },
+      });
+      expect(prismaMock.appointment.updateMany).toHaveBeenCalledWith({
+        where: {
+          recurringAppointmentId: "flex-1",
+          startAt: { gte: new Date("2026-09-30T00:00:00.000Z") },
+        },
+        data: { recurringAppointmentId: "flex-2", updatedAt: anyDate },
+      });
+    });
+
+    it("liberando todos os dias, a agenda fixa é encerrada", async () => {
+      prismaMock.recurringAppointment.findFirst
+        .mockResolvedValueOnce(planFixed)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(planFixed);
+      prismaMock.appointment.findMany.mockResolvedValueOnce([]);
+
+      await recurringService.releaseToFlexible(
+        "recurring-1",
+        {
+          days: [
+            { weekDay: "TUESDAY", startTime: "14:00", endTime: "15:00" },
+            { weekDay: "THURSDAY", startTime: "14:00", endTime: "15:00" },
+          ],
+        },
+        COMPANY_ID,
+      );
+
+      // Termina na véspera e guarda os dias (não há deleteMany).
+      expect(prismaMock.recurringAppointment.update).toHaveBeenCalledWith({
+        where: { id: "recurring-1" },
+        data: {
+          isActive: false,
+          endDate: new Date("2026-09-29T00:00:00.000Z"),
+          updatedAt: anyDate,
+        },
+      });
+      expect(prismaMock.recurringAppointment.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ weeklyQuota: 2 }) as unknown,
+        }),
+      );
+    });
+
+    it.each([
+      [
+        "dia que não está na agenda",
+        planFixed,
+        { cancelledAt: null, endDate: new Date("2027-03-31") },
+        "Escolha dias que estão na agenda",
+      ],
+      [
+        "contratação cancelada",
+        planFixed,
+        { cancelledAt: new Date(), endDate: new Date("2027-03-31") },
+        "contratação vigente",
+      ],
+      [
+        "recorrência avulsa",
+        { ...planFixed, clientPlanId: null },
+        null,
+        "não é de uma contratação",
+      ],
+    ])("recusa liberar: %s", async (_caso, recurring, plan, message) => {
+      prismaMock.recurringAppointment.findFirst.mockResolvedValueOnce(
+        recurring,
+      );
+      prismaMock.clientPlan.findFirst.mockResolvedValueOnce(plan);
+
+      await expect(
+        recurringService.releaseToFlexible(
+          "recurring-1",
+          {
+            // Segunda não está na agenda; nos outros casos, a terça está.
+            days: [
+              {
+                weekDay: message.startsWith("Escolha") ? "MONDAY" : "TUESDAY",
+                startTime: "14:00",
+                endTime: "15:00",
+              },
+            ],
+          },
+          COMPANY_ID,
+        ),
+      ).rejects.toThrow(message);
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("fixa um dia da agenda a combinar: cria a agenda fixa e a cota cai para o que sobrou", async () => {
+      const quotaTwo = { ...flexibleRow, weeklyQuota: 2 };
+      prismaMock.recurringAppointment.findFirst
+        .mockResolvedValueOnce(quotaTwo) // a agenda a combinar
+        .mockResolvedValueOnce(quotaTwo); // a cota atual
+      prismaMock.recurringAppointment.create
+        .mockResolvedValueOnce({ ...planFixed, id: "fixed-new" })
+        .mockResolvedValueOnce({ ...flexibleRow, id: "flex-2" });
+
+      await recurringService.fixFlexibleDays(
+        "flex-1",
+        {
+          professionalId: "professional-1",
+          days: [{ weekDay: "MONDAY", startTime: "09:00", endTime: "10:00" }],
+        },
+        COMPANY_ID,
+      );
+
+      // A agenda fixa nasce hoje, até o fim da contratação.
+      expect(prismaMock.recurringAppointment.create).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          data: expect.objectContaining({
+            clientPlanId: "client-plan-1",
+            startDate: new Date("2026-09-30T00:00:00.000Z"),
+            endDate: new Date("2027-03-31"),
+          }) as unknown,
+        }),
+      );
+      expect(prismaMock.recurringAppointment.create).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          data: expect.objectContaining({ weeklyQuota: 1 }) as unknown,
+        }),
+      );
+      expect(prismaMock.recurringAppointment.update).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: "flex-1" } }),
+      );
+    });
+
+    it("agenda que ainda vai começar: a mudança vale do início dela, não de hoje", async () => {
+      prismaMock.recurringAppointment.findFirst
+        .mockResolvedValueOnce({
+          ...planFixed,
+          startDate: new Date("2026-10-05"),
+        })
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(planFixed);
+      prismaMock.appointment.findMany.mockResolvedValueOnce([]);
+
+      await recurringService.releaseToFlexible(
+        "recurring-1",
+        {
+          days: [{ weekDay: "TUESDAY", startTime: "14:00", endTime: "15:00" }],
+        },
+        COMPANY_ID,
+      );
+
+      expect(prismaMock.recurringAppointment.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            startDate: new Date("2026-10-05"),
+          }) as unknown,
+        }),
+      );
+    });
+
+    it("fixando toda a cota de uma agenda a combinar que começou hoje: ela termina na véspera (sem aula prevista)", async () => {
+      const startsToday = { ...flexibleRow, startDate: new Date("2026-09-30") };
+      prismaMock.recurringAppointment.findFirst
+        .mockResolvedValueOnce(startsToday)
+        .mockResolvedValueOnce(startsToday);
+      prismaMock.recurringAppointment.create.mockResolvedValueOnce({
+        ...planFixed,
+        id: "fixed-new",
+      });
+
+      await recurringService.fixFlexibleDays(
+        "flex-1",
+        {
+          professionalId: "professional-1",
+          days: [{ weekDay: "MONDAY", startTime: "09:00", endTime: "10:00" }],
+        },
+        COMPANY_ID,
+      );
+
+      expect(prismaMock.recurringAppointment.update).toHaveBeenCalledWith({
+        where: { id: "flex-1" },
+        data: {
+          isActive: false,
+          endDate: new Date("2026-09-29T00:00:00.000Z"),
+          updatedAt: anyDate,
+        },
+      });
+    });
+
+    it("recusa fixar mais dias do que a cota", async () => {
+      prismaMock.recurringAppointment.findFirst.mockResolvedValueOnce(
+        flexibleRow,
+      );
+
+      await expect(
+        recurringService.fixFlexibleDays(
+          "flex-1",
+          {
+            professionalId: "professional-1",
+            days: [
+              { weekDay: "MONDAY", startTime: "09:00", endTime: "10:00" },
+              { weekDay: "FRIDAY", startTime: "09:00", endTime: "10:00" },
+            ],
+          },
+          COMPANY_ID,
+        ),
+      ).rejects.toThrow("Escolha até 1 dia");
     });
   });
 });

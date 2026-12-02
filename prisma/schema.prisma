@@ -624,6 +624,9 @@ model ClientPlan {
   firstDueDate    DateTime?       @db.Date
   // Vazio enquanto a contratação está ativa; preenchido no cancelamento.
   cancelledAt     DateTime?
+  // Troca de plano: a contratação que substituiu esta (que termina na véspera
+  // da troca). Vazio quando não houve troca.
+  replacedById    String?         @unique
   createdAt       DateTime        @default(now())
   updatedAt       DateTime?
 
@@ -632,6 +635,8 @@ model ClientPlan {
   plan                  Plan                   @relation(fields: [planId], references: [id])
   payments              Payment[]
   recurringAppointments RecurringAppointment[]
+  replacedBy            ClientPlan?            @relation("ClientPlanReplacement", fields: [replacedById], references: [id])
+  replaces              ClientPlan?            @relation("ClientPlanReplacement")
 
   @@index([companyId])
   @@index([clientId])
