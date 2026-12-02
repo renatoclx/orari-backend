@@ -25,6 +25,7 @@ import { CompanyService } from "../company/company.service";
 import { PeopleService } from "../people/people.service";
 import { ServiceService } from "../service/service.service";
 import { ClassGroupDayDto } from "./dto/class-group-day.dto";
+import { occursOn } from "../recurring-appointment/plan-schedule-change";
 import { CreateClassGroupDto } from "./dto/create-class-group.dto";
 import {
   FindClassGroupsQueryDto,
@@ -41,6 +42,14 @@ import {
 import { isForeignKeyViolation } from "../../prisma/prisma-errors";
 
 // Serviço, profissional e dias vêm junto com a turma; a coluna de busca fica de fora.
+// Mudança de horários ou de profissional já conferida (ver planScheduleChange).
+type ScheduleChange = {
+  days: ClassGroupDayDto[];
+  removed: ClassGroupDayDto[];
+  professionalId: string;
+  timeZone: string;
+};
+
 const withDetails = {
   omit: { normalizedName: true },
   include: {
@@ -282,14 +291,34 @@ export class ClassGroupService {
     companyId: string,
   ): Promise<ClassGroupResponse> {
     const current = await this.findInCompany(id, companyId);
+    const { days, professionalId, ...data } = dto;
+    const change = await this.planScheduleChange(
+      current,
+      { days, professionalId, isActive: dto.isActive },
+      companyId,
+    );
 
     // Reativar confere tudo de novo: serviço, profissional, funcionamento e
     // outras turmas do profissional podem ter mudado enquanto estava inativa.
     if (dto.isActive === true && !current.isActive) {
-      await this.ensureCanReactivate(current, companyId);
+      await this.ensureCanReactivate(
+        {
+          ...current,
+          professionalId: change?.professionalId ?? current.professionalId,
+          days: (change?.days ?? []).length
+            ? change!.days.map((day) => ({
+                weekDay: day.weekDay,
+                startTime: parseTimeOfDay(day.startTime),
+              }))
+            : current.days,
+        },
+        companyId,
+      );
     }
 
     const classGroup = await this.prisma.$transaction(async (tx) => {
+      if (change) await this.applyScheduleChange(tx, id, change);
+
       if (dto.capacity !== undefined && dto.capacity !== current.capacity) {
         await this.applyCapacityToFutureSessions(
           tx,
@@ -302,7 +331,17 @@ export class ClassGroupService {
       return tx.classGroup.update({
         where: { id },
         data: {
-          ...dto,
+          ...data,
+          ...(change && {
+            professionalId: change.professionalId,
+            days: {
+              deleteMany: {},
+              create: change.days.map(({ weekDay, startTime }) => ({
+                weekDay,
+                startTime: parseTimeOfDay(startTime),
+              })),
+            },
+          }),
           // Mantém a coluna de busca em sincronia sempre que o nome muda.
           ...(dto.name !== undefined && {
             normalizedName: dto.name ? normalizeForSearch(dto.name) : null,
@@ -393,6 +432,167 @@ export class ClassGroupService {
       }
       throw error;
     }
+  }
+
+  /**
+   * Mudança de horários ou de profissional, conferida antes da transação.
+   * Horário novo segue as regras do cadastro; horário que sai (ou muda de
+   * início) e a troca de profissional exigem que não haja vínculo: aluno fixo
+   * (recorrência ou plano na turma) nem aula marcada numa sessão futura.
+   * Devolve null quando nada muda.
+   */
+  private async planScheduleChange(
+    current: ClassGroupWithDetails,
+    input: Pick<UpdateClassGroupDto, "days" | "professionalId" | "isActive">,
+    companyId: string,
+  ): Promise<ScheduleChange | null> {
+    const currentDays = current.days.map((day) => ({
+      weekDay: day.weekDay,
+      startTime: formatTimeOfDay(day.startTime),
+    }));
+    const days = input.days ?? currentDays;
+    const same = (a: ClassGroupDayDto, b: ClassGroupDayDto) =>
+      a.weekDay === b.weekDay && a.startTime === b.startTime;
+    const removed = currentDays.filter(
+      (day) => !days.some((d) => same(d, day)),
+    );
+    const added = days.filter((day) => !currentDays.some((d) => same(d, day)));
+    const professionalId = input.professionalId ?? current.professionalId;
+    const professionalChanged = professionalId !== current.professionalId;
+    if (removed.length === 0 && added.length === 0 && !professionalChanged) {
+      return null;
+    }
+
+    if (professionalChanged) {
+      await this.ensureProfessional(professionalId, companyId);
+    }
+    const duration = current.service.duration;
+    const slots = this.toSlots(days, duration);
+    this.ensureSlotsDoNotOverlap(slots);
+    await this.ensureSlotsWithinBusinessHours(
+      this.toSlots(added, duration),
+      companyId,
+    );
+    // Turma ativa (ou sendo reativada): o profissional não pode ter outra
+    // turma ativa no mesmo horário.
+    if (input.isActive ?? current.isActive) {
+      await this.ensureProfessionalIsFree(
+        professionalId,
+        professionalChanged ? slots : this.toSlots(added, duration),
+        current.id,
+      );
+    }
+
+    // Trocar o profissional mexe em todos os horários; senão, só nos que saem.
+    const blocked = professionalChanged ? currentDays : removed;
+    const timeZone = await this.companyService.getTimeZone(companyId);
+    if (blocked.length > 0) {
+      await this.ensureSlotsWithoutLinks(
+        current.id,
+        blocked,
+        timeZone,
+        professionalChanged,
+      );
+    }
+
+    return { days, removed, professionalId, timeZone };
+  }
+
+  /**
+   * Vínculos de horários da turma: alunos fixos (recorrência ativa na turma,
+   * com aquele dia) e aulas marcadas nas sessões futuras daquele horário. Com
+   * algum, recusa (409) dizendo o quê, para a clínica tirar os alunos antes.
+   */
+  private async ensureSlotsWithoutLinks(
+    classGroupId: string,
+    slots: ClassGroupDayDto[],
+    timeZone: string,
+    professionalChanged: boolean,
+  ): Promise<void> {
+    const now = new Date();
+    const [fixed, lessons] = await Promise.all([
+      this.prisma.recurringAppointment.findMany({
+        where: { classGroupId, isActive: true, classLeftAt: null },
+        select: {
+          client: { select: { name: true } },
+          days: { select: { weekDay: true, startTime: true } },
+        },
+      }),
+      this.prisma.appointment.findMany({
+        where: {
+          classSession: { classGroupId, cancelledAt: null },
+          startAt: { gt: now },
+          status: { not: AppointmentStatus.CANCELLED },
+        },
+        select: { startAt: true },
+      }),
+    ]);
+
+    const problems: string[] = [];
+    for (const slot of slots) {
+      const students = fixed.filter((recurring) =>
+        recurring.days.some(
+          (day) =>
+            day.weekDay === slot.weekDay &&
+            formatTimeOfDay(day.startTime) === slot.startTime,
+        ),
+      );
+      const marked = lessons.filter((lesson) =>
+        occursOn(lesson.startAt, timeZone, [slot]),
+      ).length;
+      if (students.length === 0 && marked === 0) continue;
+      const parts = [
+        students.length > 0 &&
+          `${students.length === 1 ? "1 aluno fixo" : `${students.length} alunos fixos`} (${students.map((item) => item.client.name).join(", ")})`,
+        marked > 0 &&
+          (marked === 1 ? "1 aula marcada" : `${marked} aulas marcadas`),
+      ].filter(Boolean);
+      problems.push(
+        `${WEEK_DAY_LABEL[slot.weekDay]} às ${slot.startTime}: ${parts.join(" e ")}`,
+      );
+    }
+    if (problems.length === 0) return;
+
+    throw new ConflictException(
+      `${professionalChanged ? "Não dá para trocar o profissional" : "Não dá para remover ou mudar o horário"} com alunos na turma (${problems.join("; ")}). Tire os alunos antes, com "Sair da turma" ou "Trocar turma ou dias", e cancele as aulas marcadas.`,
+    );
+  }
+
+  /**
+   * Grava a mudança: as sessões futuras dos horários que saíram (já sem
+   * alunos) são canceladas, para não aparecerem na agenda; com outro
+   * profissional, as sessões futuras passam para ele.
+   */
+  private async applyScheduleChange(
+    tx: Prisma.TransactionClient,
+    classGroupId: string,
+    { removed, professionalId, timeZone }: ScheduleChange,
+  ): Promise<void> {
+    const now = new Date();
+    const future = await tx.classSession.findMany({
+      where: { classGroupId, startAt: { gt: now }, cancelledAt: null },
+      select: { id: true, startAt: true },
+    });
+    const gone = future
+      .filter((session) => occursOn(session.startAt, timeZone, removed))
+      .map((session) => session.id);
+    if (gone.length > 0) {
+      await tx.classSession.updateMany({
+        where: { id: { in: gone } },
+        data: {
+          cancelledAt: now,
+          cancellationNote: "Horário removido da turma",
+          updatedAt: now,
+        },
+      });
+    }
+    await tx.classSession.updateMany({
+      where: {
+        id: { in: future.map((s) => s.id).filter((id) => !gone.includes(id)) },
+        professionalId: { not: professionalId },
+      },
+      data: { professionalId, updatedAt: now },
+    });
   }
 
   private async findInCompany(

@@ -98,14 +98,29 @@ describe("UpdateClassGroupDto", () => {
     ).resolves.toEqual([]);
   });
 
-  it.each([["serviceId"], ["professionalId"], ["days"]])(
-    "recusa alterar %s (a turma é imutável nesse ponto)",
-    async (property) => {
-      await expect(
-        errorsFor({ [property]: uuid }, UpdateClassGroupDto),
-      ).resolves.toEqual([property]);
-    },
-  );
+  it("recusa alterar o serviço (preço, planos e comissão dependem dele)", async () => {
+    await expect(
+      errorsFor({ serviceId: uuid }, UpdateClassGroupDto),
+    ).resolves.toEqual(["serviceId"]);
+  });
+
+  it("aceita horários e profissional (o service confere os vínculos)", async () => {
+    await expect(
+      errorsFor(
+        {
+          professionalId: uuid,
+          days: [{ weekDay: "MONDAY", startTime: "08:00" }],
+        },
+        UpdateClassGroupDto,
+      ),
+    ).resolves.toEqual([]);
+  });
+
+  it("recusa horários vazios", async () => {
+    await expect(errorsFor({ days: [] }, UpdateClassGroupDto)).resolves.toEqual(
+      ["days"],
+    );
+  });
 
   it("recusa vagas abaixo de 2", async () => {
     await expect(
