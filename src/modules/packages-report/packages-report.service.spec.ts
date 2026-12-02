@@ -115,6 +115,8 @@ describe("PackagesReportService.ending", () => {
   const prismaMock = {
     clientPlan: { findMany: vi.fn() },
     appointment: { findMany: vi.fn() },
+    // Agendas "a combinar" (aulas previstas); sem nenhuma.
+    recurringAppointment: { findMany: vi.fn() },
   };
   const companyMock = { getTimeZone: vi.fn() };
   const service = new PackagesReportService(
@@ -125,6 +127,7 @@ describe("PackagesReportService.ending", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     companyMock.getTimeZone.mockResolvedValue(TZ);
+    prismaMock.recurringAppointment.findMany.mockResolvedValue([]);
   });
 
   it("sessões concluídas de total e o celular principal", async () => {
@@ -140,9 +143,18 @@ describe("PackagesReportService.ending", () => {
       },
     ]);
     prismaMock.appointment.findMany.mockResolvedValue([
-      { status: "COMPLETED", recurringAppointment: { clientPlanId: "a" } },
-      { status: "COMPLETED", recurringAppointment: { clientPlanId: "a" } },
-      { status: "SCHEDULED", recurringAppointment: { clientPlanId: "a" } },
+      {
+        status: "COMPLETED",
+        recurringAppointment: { clientPlanId: "a", weeklyQuota: null },
+      },
+      {
+        status: "COMPLETED",
+        recurringAppointment: { clientPlanId: "a", weeklyQuota: null },
+      },
+      {
+        status: "SCHEDULED",
+        recurringAppointment: { clientPlanId: "a", weeklyQuota: null },
+      },
     ]);
 
     const result = await service.ending({ page: 1, limit: 10 }, "co-1", NOW);

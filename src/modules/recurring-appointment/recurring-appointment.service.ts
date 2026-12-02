@@ -95,8 +95,10 @@ export interface ClientPlanSchedule {
   serviceId: string;
   startDate: Date;
   endDate: Date;
-  days: RecurringDayDto[];
+  days?: RecurringDayDto[];
   classGroupId?: string;
+  /** Agenda "a combinar": aulas por semana, sem dias fixos (nulo = dias fixos). */
+  weeklyQuota?: number;
 }
 
 // O que toda recorrência grava, seja avulsa ou de plano.
@@ -293,10 +295,21 @@ export class RecurringAppointmentService {
    */
   async createForClientPlan(
     tx: Prisma.TransactionClient,
-    schedule: ClientPlanSchedule,
+    { weeklyQuota, days = [], ...input }: ClientPlanSchedule,
     companyId: string,
     timeZone: string,
   ): Promise<RecurringAppointmentResponse> {
+    // Só os campos da agenda seguem (o pedido pode trazer outros, ex.: flexible).
+    const schedule = {
+      clientPlanId: input.clientPlanId,
+      clientId: input.clientId,
+      professionalId: input.professionalId,
+      serviceId: input.serviceId,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      classGroupId: input.classGroupId,
+      days,
+    };
     await this.ensureParticipants(
       schedule.clientId,
       schedule.professionalId,
@@ -306,6 +319,29 @@ export class RecurringAppointmentService {
       schedule.serviceId,
       companyId,
     );
+    // A combinar: só a agenda, sem dias nem aulas; a clínica encaixa o aluno
+    // nas sessões de turma do serviço (ClassSessionService), até a cota da semana.
+    if (weeklyQuota) {
+      if (!service.allowsClasses) {
+        throw new BadRequestException(
+          `${service.name}: para ser a combinar, o serviço precisa aceitar turmas`,
+        );
+      }
+      const recurring = await tx.recurringAppointment.create({
+        data: {
+          companyId,
+          clientPlanId: schedule.clientPlanId,
+          clientId: schedule.clientId,
+          professionalId: schedule.professionalId,
+          serviceId: schedule.serviceId,
+          startDate: schedule.startDate,
+          endDate: schedule.endDate,
+          weeklyQuota,
+        },
+        ...withDetails,
+      });
+      return this.toResponse(recurring);
+    }
     this.ensureDaysAreValid(schedule.days, service.duration);
     if (schedule.classGroupId) {
       await this.classSessionService.ensureRecurrenceFitsClassGroup(

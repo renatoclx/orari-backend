@@ -515,6 +515,10 @@ model RecurringAppointment {
   // Saída da turma: quando o aluno saiu e o motivo (as aulas futuras da turma foram canceladas).
   classLeftAt    DateTime?
   classLeaveNote String?
+  // Agenda "a combinar" de um plano: sem dias fixos, a clínica encaixa o aluno
+  // nas sessões de turma, até esta quantidade de aulas por semana (segunda a
+  // domingo). Nulo = dias fixos (a recorrência comum).
+  weeklyQuota    Int?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime?
 
@@ -1453,7 +1457,7 @@ model AutoMessage {
   // Resumo de pendências do administrador: a hora (no relógio da clínica) e os
   // itens que entram (PAYABLE_TODAY, PAYABLE_OVERDUE...).
   summaryHour     Int?
-  summaryItems    String[]
+  summaryItems    String[] @default([])
   createdAt       DateTime        @default(now())
   updatedAt       DateTime?
 

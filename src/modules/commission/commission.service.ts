@@ -28,6 +28,7 @@ import type {
 } from "./dto/commission-query.dto";
 import { buildOrderBy, type SortDir } from "../../common/sort/build-order-by";
 import { byNormalizedName } from "../../common/sort/common-orders";
+import { expectedFlexibleSessions } from "../client-plan/client-plan.calculations";
 
 /** Totais de um grupo de comissões (valores em texto, duas casas). */
 export interface CommissionTotals {
@@ -379,11 +380,7 @@ export class CommissionService {
     for (const row of rows) {
       const plan = row.recurringAppointment;
       if (plan?.clientPlanId && !sessionValues.has(plan.clientPlanId)) {
-        const sessions = await this.prisma.appointment.count({
-          where: {
-            recurringAppointment: { clientPlanId: plan.clientPlanId },
-          },
-        });
+        const sessions = await this.planSessionCount(plan.clientPlanId);
         sessionValues.set(
           plan.clientPlanId,
           packageSessionValue(plan.clientPlan!.totalAmount, sessions),
@@ -417,6 +414,35 @@ export class CommissionService {
       skipDuplicates: true,
     });
     return result.count;
+  }
+
+  /**
+   * Sessões da contratação para o valor da sessão: as geradas pelas agendas de
+   * dias fixos (todas, inclusive as canceladas) e, nas "a combinar", as
+   * previstas (cota × semanas do período), que não mudam com o uso.
+   */
+  private async planSessionCount(clientPlanId: string): Promise<number> {
+    const [fixed, flexible] = await Promise.all([
+      this.prisma.appointment.count({
+        where: {
+          recurringAppointment: { clientPlanId, weeklyQuota: null },
+        },
+      }),
+      this.prisma.recurringAppointment.findMany({
+        where: { clientPlanId, weeklyQuota: { not: null } },
+        select: { startDate: true, endDate: true, weeklyQuota: true },
+      }),
+    ]);
+    return flexible.reduce(
+      (total, schedule) =>
+        total +
+        expectedFlexibleSessions(
+          schedule.startDate,
+          schedule.endDate ?? schedule.startDate,
+          schedule.weeklyQuota!,
+        ),
+      fixed,
+    );
   }
 }
 

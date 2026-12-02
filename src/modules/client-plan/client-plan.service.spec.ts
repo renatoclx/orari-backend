@@ -33,6 +33,8 @@ describe("ClientPlanService", () => {
       findMany: vi.fn(),
       count: vi.fn(),
     },
+    // Aulas da semana da agenda "a combinar" (weekUsed).
+    appointment: { count: vi.fn() },
   };
   const planServiceMock = { findOne: vi.fn() };
   const companyServiceMock = { getTimeZone: vi.fn() };
@@ -398,6 +400,59 @@ describe("ClientPlanService", () => {
       expect(prismaMock.$transaction).not.toHaveBeenCalled();
     });
 
+    it("aceita o serviço a combinar: sem dias, com a cota da frequência do plano", async () => {
+      planServiceMock.findOne.mockResolvedValueOnce(twoPerWeek);
+
+      await clientPlanService.create(
+        {
+          ...dto,
+          schedules: [
+            dto.schedules[0],
+            {
+              serviceId: "service-2",
+              professionalId: "professional-2",
+              days: [],
+              flexible: true,
+            },
+          ],
+        },
+        COMPANY_ID,
+      );
+
+      expect(recurringServiceMock.createForClientPlan).toHaveBeenCalledWith(
+        prismaMock,
+        expect.objectContaining({ serviceId: "service-2", weeklyQuota: 2 }),
+        COMPANY_ID,
+        "America/Sao_Paulo",
+      );
+    });
+
+    it.each([
+      [
+        "com dias",
+        [{ ...dto.schedules[1], flexible: true }],
+        "A agenda a combinar não tem dias nem turma",
+      ],
+      [
+        "junto com outra agenda do serviço",
+        [
+          { ...dto.schedules[1], days: [], flexible: true },
+          { ...dto.schedules[1], classGroupId: "turma-1" },
+        ],
+        "Um serviço a combinar tem uma agenda só",
+      ],
+    ])("recusa a agenda a combinar %s", async (_caso, pilates, message) => {
+      planServiceMock.findOne.mockResolvedValueOnce(twoPerWeek);
+
+      await expect(
+        clientPlanService.create(
+          { ...dto, schedules: [dto.schedules[0], ...pilates] },
+          COMPANY_ID,
+        ),
+      ).rejects.toThrow(message);
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    });
+
     it("deve aceitar a quantidade exata de dias", async () => {
       planServiceMock.findOne.mockResolvedValueOnce(twoPerWeek);
 
@@ -605,6 +660,7 @@ describe("ClientPlanService", () => {
             serviceId: "s1",
             professionalId: "pr1",
             isActive: true,
+            weeklyQuota: null,
             service: { id: "s1", name: "Corte", color: "#fff", duration: 30 },
             professional: { id: "pr1", name: "Bia", photoUrl: null },
             days: [
@@ -629,6 +685,47 @@ describe("ClientPlanService", () => {
         { weekDay: 1, startTime: "09:00", endTime: "09:30" },
       ]);
       expect(result.recurringAppointments[0].service.name).toBe("Corte");
+      // Dias fixos: sem cota da semana.
+      expect(result.recurringAppointments[0].weekUsed).toBeNull();
+    });
+
+    it("na agenda a combinar, conta as aulas da semana atual que valem na cota", async () => {
+      prismaMock.clientPlan.findFirst.mockResolvedValueOnce({
+        id: "client-plan-1",
+        client: { id: "c1", name: "Ana", photoUrl: null },
+        plan: { id: "p1", name: "Pacote" },
+        recurringAppointments: [
+          {
+            id: "r1",
+            serviceId: "s1",
+            professionalId: "pr1",
+            isActive: true,
+            weeklyQuota: 2,
+            service: { id: "s1", name: "Pilates", color: null, duration: 60 },
+            professional: { id: "pr1", name: "Bia", photoUrl: null },
+            days: [],
+          },
+        ],
+      });
+      prismaMock.appointment.count.mockResolvedValueOnce(1);
+
+      const result = await clientPlanService.findOne(
+        "client-plan-1",
+        COMPANY_ID,
+      );
+
+      expect(result.recurringAppointments[0].weekUsed).toBe(1);
+      // Semana de "hoje" (09/10/2026, sexta) no fuso da empresa; canceladas fora.
+      expect(prismaMock.appointment.count).toHaveBeenCalledWith({
+        where: {
+          recurringAppointmentId: "r1",
+          status: { not: "CANCELLED" },
+          startAt: {
+            gte: new Date("2026-10-05T03:00:00.000Z"),
+            lt: new Date("2026-10-12T03:00:00.000Z"),
+          },
+        },
+      });
     });
 
     it("deve ordenar pelo cliente A→Z, a mais recente primeiro, e não buscar o fuso sem filtro", async () => {

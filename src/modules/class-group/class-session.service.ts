@@ -25,6 +25,7 @@ import {
   minutesOfZonedDay,
   toZonedParts,
   weekDayIndexOf,
+  zonedWeekOf,
 } from "../../common/time/time-zone";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AppointmentService } from "../appointment/appointment.service";
@@ -795,6 +796,13 @@ export class ClassSessionService {
         clientIds.filter((clientId) => !isRefused(clientId)),
       )),
     );
+    // Plano "a combinar": a aula entra pelo plano, até a cota da semana.
+    const plan = await this.planLessons(
+      tx,
+      clientIds.filter((clientId) => !isRefused(clientId)),
+      session,
+    );
+    refused.push(...plan.refused);
     if (refused.length > 0) {
       throw this.refusedClientsError(refused, clientIds);
     }
@@ -807,7 +815,71 @@ export class ClassSessionService {
       throw this.noSeatsError(available, clientIds.length);
     }
 
-    await this.appointmentService.createManyInClassSession(tx, data, clientIds);
+    await this.appointmentService.createManyInClassSession(
+      tx,
+      data,
+      clientIds,
+      plan.scheduleOf,
+    );
+  }
+
+  /**
+   * Plano "a combinar" (business-rules/planos.md): o aluno com uma agenda sem
+   * dias fixos do serviço, ativa e cobrindo a data da sessão, tem a aula pelo
+   * plano (sem cobrança). A cota é por semana (segunda a domingo, no relógio
+   * da empresa): aulas da agenda que não foram canceladas (a falta conta). Com
+   * a cota cheia, o aluno é recusado; outro serviço segue normal. A agenda do
+   * cliente está travada (lockAgenda), então dois encaixes não passam da cota.
+   */
+  private async planLessons(
+    tx: Prisma.TransactionClient,
+    clientIds: string[],
+    session: SessionForEnrollment,
+  ): Promise<{ scheduleOf: Map<string, string>; refused: RefusedClient[] }> {
+    const scheduleOf = new Map<string, string>();
+    const refused: RefusedClient[] = [];
+    if (clientIds.length === 0) return { scheduleOf, refused };
+
+    const timeZone = await this.companyService.getTimeZone(session.companyId);
+    const local = toZonedParts(session.startAt, timeZone);
+    const day = new Date(Date.UTC(local.year, local.month - 1, local.day));
+    const schedules = await tx.recurringAppointment.findMany({
+      where: {
+        companyId: session.companyId,
+        clientId: { in: clientIds },
+        serviceId: session.serviceId,
+        weeklyQuota: { not: null },
+        isActive: true,
+        startDate: { lte: day },
+        OR: [{ endDate: null }, { endDate: { gte: day } }],
+        clientPlan: { cancelledAt: null },
+      },
+      select: { id: true, clientId: true, weeklyQuota: true },
+    });
+    if (schedules.length === 0) return { scheduleOf, refused };
+
+    // Semana da sessão: da segunda 00:00 à segunda seguinte, no relógio da empresa.
+    const week = zonedWeekOf(session.startAt, timeZone);
+
+    for (const schedule of schedules) {
+      const used = await tx.appointment.count({
+        where: {
+          recurringAppointmentId: schedule.id,
+          status: OCCUPYING,
+          startAt: week,
+        },
+      });
+      const quota = schedule.weeklyQuota!;
+      if (used >= quota) {
+        refused.push({
+          clientId: schedule.clientId,
+          message: `Já usou ${quota === 1 ? "a aula" : `as ${quota} aulas`} do plano nesta semana`,
+        });
+      } else {
+        scheduleOf.set(schedule.clientId, schedule.id);
+      }
+    }
+    return { scheduleOf, refused };
   }
 
   /**

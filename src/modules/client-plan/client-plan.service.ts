@@ -5,10 +5,13 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { Prisma } from "../../../generated/prisma/client";
-import { PlanBillingType } from "../../../generated/prisma/enums";
+import {
+  AppointmentStatus,
+  PlanBillingType,
+} from "../../../generated/prisma/enums";
 import { PaginatedResult } from "../../common/interfaces/paginated-result.interface";
 import { formatTimeOfDay } from "../../common/time/time-of-day";
-import { localDateOf } from "../../common/time/time-zone";
+import { localDateOf, zonedWeekOf } from "../../common/time/time-zone";
 import { PrismaService } from "../../prisma/prisma.service";
 import { LONG_TRANSACTION_TIMEOUT_MS } from "../../prisma/transaction-options";
 import { CompanyService } from "../company/company.service";
@@ -53,6 +56,8 @@ const withDetails = {
         isActive: true,
         // Turma em que o serviço do plano está encaixado, ou null.
         classGroupId: true,
+        // Agenda "a combinar": aulas por semana (null = dias fixos).
+        weeklyQuota: true,
         service: {
           select: { id: true, name: true, color: true, duration: true },
         },
@@ -78,7 +83,11 @@ export type ClientPlanResponse = Omit<
   recurringAppointments: (Omit<
     ClientPlanRow["recurringAppointments"][number],
     "days"
-  > & { days: RecurringDayDto[] })[];
+  > & {
+    days: RecurringDayDto[];
+    /** A combinar: aulas da semana atual que já contam na cota (só na consulta). */
+    weekUsed: number | null;
+  })[];
 };
 
 /**
@@ -169,6 +178,11 @@ export class ClientPlanService {
               clientId: dto.clientId,
               startDate,
               endDate,
+              // A combinar: a cota da semana é a frequência do plano.
+              weeklyQuota: schedule.flexible
+                ? plan.services.find((item) => item.id === schedule.serviceId)
+                    ?.sessionsPerWeek
+                : undefined,
             },
             companyId,
             timeZone,
@@ -286,7 +300,30 @@ export class ClientPlanService {
       throw new NotFoundException("Contratação de plano não encontrada");
     }
 
-    return this.toResponse(clientPlan);
+    // A combinar: quantas aulas da semana atual já contam na cota (as não
+    // canceladas; a falta conta), como no encaixe.
+    const flexible = clientPlan.recurringAppointments.filter(
+      (recurring) => recurring.weeklyQuota !== null,
+    );
+    const weekUsed = new Map<string, number>();
+    if (flexible.length > 0) {
+      const timeZone = await this.companyService.getTimeZone(companyId);
+      const week = zonedWeekOf(new Date(), timeZone);
+      for (const recurring of flexible) {
+        weekUsed.set(
+          recurring.id,
+          await this.prisma.appointment.count({
+            where: {
+              recurringAppointmentId: recurring.id,
+              status: { not: AppointmentStatus.CANCELLED },
+              startAt: week,
+            },
+          }),
+        );
+      }
+    }
+
+    return this.toResponse(clientPlan, weekUsed);
   }
 
   /**
@@ -324,6 +361,23 @@ export class ClientPlanService {
     schedules: ClientPlanScheduleDto[],
     plan: PlanResponse,
   ) {
+    // A agenda "a combinar" não tem dias nem turma, e é a única do serviço.
+    for (const schedule of schedules.filter((item) => item.flexible)) {
+      if ((schedule.days ?? []).length > 0 || schedule.classGroupId) {
+        throw new BadRequestException(
+          "A agenda a combinar não tem dias nem turma: a turma é escolhida a cada aula",
+        );
+      }
+      const others = schedules.filter(
+        (item) => item.serviceId === schedule.serviceId,
+      );
+      if (others.length > 1) {
+        throw new BadRequestException(
+          "Um serviço a combinar tem uma agenda só",
+        );
+      }
+    }
+
     const scheduled = schedules.map((schedule) => schedule.serviceId);
     const planServiceIds = plan.services.map((service) => service.id);
     const missing = plan.services.filter(
@@ -353,6 +407,14 @@ export class ClientPlanService {
     // A frequência do plano é exata: cada horário é um atendimento semanal (o
     // mesmo dia pode ter dois horários que não se sobrepõem), somando as agendas.
     for (const service of plan.services) {
+      // A combinar: a frequência é a cota da semana, não os dias.
+      if (
+        schedules.some(
+          (schedule) => schedule.serviceId === service.id && schedule.flexible,
+        )
+      ) {
+        continue;
+      }
       const days = schedules
         .filter((schedule) => schedule.serviceId === service.id)
         .reduce((total, schedule) => total + schedule.days.length, 0);
@@ -418,12 +480,16 @@ export class ClientPlanService {
   }
 
   // Os horários dos dias saem como "HH:MM", como nas recorrências.
-  private toResponse(row: ClientPlanRow): ClientPlanResponse {
+  private toResponse(
+    row: ClientPlanRow,
+    weekUsed = new Map<string, number>(),
+  ): ClientPlanResponse {
     return {
       ...row,
       recurringAppointments: row.recurringAppointments.map(
         ({ days, ...recurring }) => ({
           ...recurring,
+          weekUsed: weekUsed.get(recurring.id) ?? null,
           days: days.map((day) => ({
             weekDay: day.weekDay,
             startTime: formatTimeOfDay(day.startTime),

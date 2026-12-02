@@ -65,6 +65,8 @@ describe("CommissionService.generatePending", () => {
     people: { findMany: vi.fn() },
     appointment: { findMany: vi.fn(), count: vi.fn() },
     commission: { createMany: vi.fn() },
+    // Agendas "a combinar" da contratação (aulas previstas); sem nenhuma.
+    recurringAppointment: { findMany: vi.fn() },
   };
   const service = new CommissionService(
     prismaMock as unknown as PrismaService,
@@ -85,6 +87,7 @@ describe("CommissionService.generatePending", () => {
       },
     ]);
     prismaMock.appointment.count.mockResolvedValue(24);
+    prismaMock.recurringAppointment.findMany.mockResolvedValue([]);
     prismaMock.people.findMany.mockResolvedValue([
       { id: "p-1", commissionSince: null },
     ]);
@@ -134,6 +137,38 @@ describe("CommissionService.generatePending", () => {
     ).toEqual({ gte: later });
   });
 
+  it("pacote a combinar: a sessão vale o total pelas aulas previstas", async () => {
+    prismaMock.appointment.findMany.mockResolvedValue([
+      {
+        id: "a-3",
+        companyId: "c-1",
+        professionalId: "p-1",
+        payment: null,
+        recurringAppointment: {
+          clientPlanId: "cp-2",
+          clientPlan: { totalAmount: d(480) },
+        },
+      },
+    ]);
+    // Nenhuma aula de dias fixos; a agenda a combinar prevê 24 aulas
+    // (84 dias, 2 por semana).
+    prismaMock.appointment.count.mockResolvedValue(0);
+    prismaMock.recurringAppointment.findMany.mockResolvedValue([
+      {
+        startDate: new Date("2026-10-01"),
+        endDate: new Date("2026-12-23"),
+        weeklyQuota: 2,
+      },
+    ]);
+
+    await service.generatePending();
+
+    const { data } = prismaMock.commission.createMany.mock.calls[0][0] as {
+      data: { baseAmount: Decimal }[];
+    };
+    expect(data[0].baseAmount.toFixed(2)).toBe("20.00");
+  });
+
   it("grava base, regra e valor de avulso e de sessão de pacote", async () => {
     prismaMock.appointment.findMany.mockResolvedValue([
       {
@@ -173,6 +208,15 @@ describe("CommissionService.generatePending", () => {
     ]);
     // A contratação é contada uma vez só.
     expect(prismaMock.appointment.count).toHaveBeenCalledTimes(1);
+    // As fixas contam as aulas geradas (só das agendas de dias fixos).
+    expect(prismaMock.appointment.count).toHaveBeenCalledWith({
+      where: {
+        recurringAppointment: {
+          clientPlanId: expect.any(String),
+          weeklyQuota: null,
+        },
+      },
+    });
   });
 });
 
