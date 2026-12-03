@@ -67,8 +67,8 @@ describe("SignupService", () => {
     service = module.get(SignupService);
   });
 
-  it("cria a empresa no plano, em teste de 7 dias, e entra", async () => {
-    // Meio-dia de 17/11 em Brasília: o teste vai até 23/11.
+  it("cria a empresa no plano, em teste de 20 dias, e entra", async () => {
+    // Meio-dia de 17/11 em Brasília: o teste vai até 06/12.
     const tokens = await service.signup(dto, new Date("2026-11-17T15:00:00Z"));
 
     const data = companyData();
@@ -82,7 +82,7 @@ describe("SignupService", () => {
           plan: "PLUS",
           cycle: "MONTHLY",
           price: 89.9,
-          trialEndsAt: new Date("2026-11-23T00:00:00Z"),
+          trialEndsAt: new Date("2026-12-06T00:00:00Z"),
         },
       },
       contacts: { create: { phone: "11999998888", isPrincipal: true } },
