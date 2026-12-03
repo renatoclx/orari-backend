@@ -34,6 +34,7 @@ import { ReceivablesModule } from "./modules/receivables/receivables.module";
 import { AppointmentReportModule } from "./modules/appointment-report/appointment-report.module";
 import { RankingsModule } from "./modules/rankings/rankings.module";
 import { FinancialReportModule } from "./modules/financial-report/financial-report.module";
+import { CashFlowModule } from "./modules/cash-flow/cash-flow.module";
 import { PackagesReportModule } from "./modules/packages-report/packages-report.module";
 import { ClientsReportModule } from "./modules/clients-report/clients-report.module";
 import { CommissionModule } from "./modules/commission/commission.module";
@@ -72,6 +73,7 @@ import { MailModule } from "./modules/mail/mail.module";
     AppointmentReportModule,
     RankingsModule,
     FinancialReportModule,
+    CashFlowModule,
     PackagesReportModule,
     ClientsReportModule,
     CommissionModule,
