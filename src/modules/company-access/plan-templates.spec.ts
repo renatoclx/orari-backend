@@ -29,7 +29,13 @@ describe("planFeatureAccessRows", () => {
       canRemove: false,
     });
     const keys = rows.map((row) => row.feature);
-    for (const key of ["plans", "payables", "anamnesis", "class-groups"]) {
+    for (const key of [
+      "plans",
+      "payables",
+      "cash-flow",
+      "anamnesis",
+      "class-groups",
+    ]) {
       expect(keys).not.toContain(key);
     }
     expect(keys).toContain("tabs");
@@ -38,6 +44,7 @@ describe("planFeatureAccessRows", () => {
   it("Plus: tudo menos anamnese e turmas; Clinical: tudo", () => {
     const plus = planFeatureAccessRows("PLUS").map((row) => row.feature);
     expect(plus).toContain("payables");
+    expect(plus).toContain("cash-flow");
     expect(plus).not.toContain("anamnesis");
     expect(plus).not.toContain("class-groups");
     expect(planFeatureAccessRows("CLINICAL")).toHaveLength(

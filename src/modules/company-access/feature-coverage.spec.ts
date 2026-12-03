@@ -17,6 +17,7 @@ import { ReceivablesController } from "../receivables/receivables.controller";
 import { AppointmentReportController } from "../appointment-report/appointment-report.controller";
 import { RankingsController } from "../rankings/rankings.controller";
 import { FinancialReportController } from "../financial-report/financial-report.controller";
+import { CashFlowController } from "../cash-flow/cash-flow.controller";
 import { PackagesReportController } from "../packages-report/packages-report.controller";
 import { ClientsReportController } from "../clients-report/clients-report.controller";
 import { CommissionController } from "../commission/commission.controller";
@@ -114,6 +115,7 @@ const CONTROLLERS: Controller[] = [
   AppointmentReportController,
   RankingsController,
   FinancialReportController,
+  CashFlowController,
   PackagesReportController,
   ClientsReportController,
   CommissionController,

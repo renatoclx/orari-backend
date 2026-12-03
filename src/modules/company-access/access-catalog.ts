@@ -23,6 +23,7 @@ export const FEATURE_KEYS = [
   "payment-methods",
   "expense-categories",
   "payables",
+  "cash-flow",
   "product-categories",
   "products",
   "product-sales",
@@ -88,6 +89,13 @@ export const FEATURE_CATALOG: readonly FeatureDefinition[] = [
   { key: "expense-categories", actions: ALL },
   // Contas a pagar: só o ADMIN usa. Pagar = Edita; cancelar e excluir = Exclui.
   { key: "payables", actions: ALL },
+  // Fluxo de caixa: só o ADMIN; Edita = informar o saldo inicial. Junta o que
+  // entrou (pagamentos) e o que saiu (contas a pagar).
+  {
+    key: "cash-flow",
+    actions: ["view", "edit"],
+    requiresView: ["payments", "payables"],
+  },
   { key: "product-categories", actions: ALL },
   // O cadastro do produto escolhe a categoria.
   { key: "products", actions: ALL, requiresView: ["product-categories"] },
