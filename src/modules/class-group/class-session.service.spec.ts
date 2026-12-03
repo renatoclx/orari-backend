@@ -318,7 +318,7 @@ describe("ClassSessionService", () => {
           errors: [
             {
               clientId: "client-1",
-              message: "Já usou as 2 aulas do plano nesta semana",
+              message: "Limite de aulas semanais do pacote excedido",
             },
           ],
         });
