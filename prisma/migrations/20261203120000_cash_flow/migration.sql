@@ -17,11 +17,17 @@ ALTER TABLE "cash_opening_balances" ADD CONSTRAINT "cash_opening_balances_compan
 ALTER TABLE "cash_opening_balances" ADD CONSTRAINT "cash_opening_balances_updatedById_fkey" FOREIGN KEY ("updatedById") REFERENCES "users"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 
--- Liberação automática: quem vê Contas a pagar ganha o Fluxo de caixa
--- (Visualiza e Edita). Exceção à regra "funcionalidade nova nasce desmarcada":
--- o fluxo só faz sentido junto com Contas a pagar.
+-- Liberação automática: quem vê Contas a pagar e Contas a receber (o que o
+-- catálogo exige) ganha o Fluxo de caixa (Visualiza e Edita). Exceção à regra
+-- "funcionalidade nova nasce desmarcada": o fluxo só faz sentido junto com
+-- Contas a pagar.
 INSERT INTO "company_feature_access" ("id", "companyId", "feature", "canView", "canEdit", "canCreate", "canRemove")
 SELECT gen_random_uuid()::text, "companyId", 'cash-flow', true, true, false, false
-FROM "company_feature_access"
-WHERE "feature" = 'payables' AND "canView" = true
+FROM "company_feature_access" AS payables
+WHERE payables."feature" = 'payables' AND payables."canView" = true
+  AND EXISTS (
+    SELECT 1 FROM "company_feature_access" AS payments
+    WHERE payments."companyId" = payables."companyId"
+      AND payments."feature" = 'payments' AND payments."canView" = true
+  )
 ON CONFLICT ("companyId", "feature") DO NOTHING;
