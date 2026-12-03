@@ -81,7 +81,7 @@ Há três tipos, e só eles (o antigo `USER` deixou de existir; a migração `re
 ## Cadastro sozinho
 
 - `POST /auth/signup` (público, até 5 cadastros por hora por IP): a empresa se cadastra pela landing com o nome do negócio, CPF ou CNPJ, o nome de quem administra, e-mail, celular, senha, o plano escolhido (Essencial, Plus ou Clinical) e o aceite dos termos (obrigatório).
-- Numa transação: a empresa (o nome vira a razão social; o subdomínio sai do nome, com "-2", "-3" se ocupado; fuso de Brasília), os **acessos e limites do plano** (`plan-templates.ts`, espelho dos modelos do painel do SUPER_ADMIN), as categorias de despesa iniciais, o contato principal (celular e e-mail), a **assinatura em teste** (o plano, mensal, no valor da tabela, `trialEndsAt` = hoje + 6: 7 dias contando hoje) e o usuário **ADMIN** (com a auditoria de nascer ADMIN, como no cadastro pelo SUPER_ADMIN). Depois, entra como no login e devolve os tokens.
+- Numa transação: a empresa (o nome vira a razão social; o subdomínio sai do nome, com "-2", "-3" se ocupado; fuso de Brasília), os **acessos e limites do plano** (`plan-templates.ts`, espelho dos modelos do painel do SUPER_ADMIN), as categorias de despesa iniciais, o contato principal (celular e e-mail), a **assinatura em teste** (o plano, mensal, no valor da tabela, `trialEndsAt` = hoje + 19: 20 dias contando hoje) e o usuário **ADMIN** (com a auditoria de nascer ADMIN, como no cadastro pelo SUPER_ADMIN). Depois, entra como no login e devolve os tokens.
 - E-mail ou documento já usados: 409 com `field` (`email` ou `document`). Sem confirmação de e-mail por enquanto (não há serviço de envio).
 
 ## Cobranças

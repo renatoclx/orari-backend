@@ -884,7 +884,7 @@ export class ClassSessionService {
       if (used >= quota) {
         refused.push({
           clientId: schedule.clientId,
-          message: `Já usou ${quota === 1 ? "a aula" : `as ${quota} aulas`} do plano nesta semana`,
+          message: "Limite de aulas semanais do pacote excedido",
         });
       } else {
         scheduleOf.set(schedule.clientId, schedule.id);

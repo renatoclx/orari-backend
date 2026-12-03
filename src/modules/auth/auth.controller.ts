@@ -79,7 +79,7 @@ export class AuthController {
     return this.authService.refresh(dto);
   }
 
-  // Cadastro sozinho pela landing: cria a empresa em teste de 7 dias e já entra
+  // Cadastro sozinho pela landing: cria a empresa em teste de 20 dias e já entra
   // (devolve os tokens). Público, com limite por IP contra cadastros em massa.
   @Public()
   @Post("signup")
@@ -87,7 +87,7 @@ export class AuthController {
   @UseGuards(ThrottlerGuard)
   @Throttle({ [AUTH_THROTTLER]: SIGNUP_LIMIT })
   @ApiOperation({
-    summary: "Cadastro sozinho da empresa (teste grátis de 7 dias)",
+    summary: "Cadastro sozinho da empresa (teste grátis de 20 dias)",
     description:
       "Cria a empresa com os acessos do plano escolhido, a assinatura em teste, o contato e o administrador, e devolve os tokens. E-mail ou documento já usados: 409 com `field`.",
   })

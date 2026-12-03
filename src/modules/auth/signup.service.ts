@@ -22,7 +22,7 @@ import { AuthService, type AuthTokens } from "./auth.service";
 import { SignupDto } from "./dto/signup.dto";
 
 /** Dias do teste grátis, contando o dia do cadastro. */
-export const TRIAL_DAYS = 7;
+export const TRIAL_DAYS = 20;
 /** Fuso da empresa nova (ela muda depois em Configurações, se precisar). */
 const DEFAULT_TIME_ZONE = "America/Sao_Paulo";
 const PASSWORD_SALT_ROUNDS = 10;
@@ -43,7 +43,7 @@ export function slugify(name: string): string {
 /**
  * Cadastro sozinho (ver docs/business-rules/empresa-e-acesso.md, "Cadastro
  * sozinho"): a empresa, os acessos e limites do plano escolhido, a assinatura
- * em teste por 7 dias, o contato e o administrador, numa transação. Depois,
+ * em teste por 20 dias, o contato e o administrador, numa transação. Depois,
  * entra como no login (devolve os tokens).
  */
 @Injectable()
@@ -90,7 +90,7 @@ export class SignupService {
                 plan: dto.plan,
                 cycle: BillingCycle.MONTHLY,
                 price: PLAN_MONTHLY_PRICE[dto.plan],
-                // 7 dias contando hoje: o último é hoje + 6.
+                // 20 dias contando hoje: o último é hoje + 19.
                 trialEndsAt: addDays(today, TRIAL_DAYS - 1),
               },
             },

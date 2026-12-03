@@ -122,7 +122,7 @@ describe("Rotas HTTP", () => {
         "POST /auth/password/reset (AuthController.resetPassword)",
         "POST /auth/professional/login (AuthController.professionalLogin)",
         "POST /auth/refresh (AuthController.refresh)",
-        // Cadastro sozinho pela landing (teste de 7 dias), com limite por IP.
+        // Cadastro sozinho pela landing (teste de 20 dias), com limite por IP.
         "POST /auth/signup (AuthController.signup)",
       ]);
     });
