@@ -126,7 +126,7 @@ Há três tipos, e só eles (o antigo `USER` deixou de existir; a migração `re
 
 ## Senhas
 
-- A senha deve ter entre 8 e 72 caracteres e ser confirmada no cadastro e na redefinição.
+- A senha deve ter entre 8 e 72 caracteres. No cadastro de usuário e na redefinição pelo ADMIN ou SUPER_ADMIN (`PATCH /users/:id/password`), a confirmação é **opcional** (se enviada, precisa ser igual): quem define a senha de outra pessoa a vê ao digitar (desde 2026-12-04). Na troca da própria senha e no "Esqueci minha senha", a confirmação continua obrigatória.
 - A senha é armazenada apenas como hash (bcrypt) e nunca é retornada pela API.
 - A senha não é alterada pela edição do usuário: SUPER_ADMIN ou ADMIN a redefinem por rota própria, sem precisar da senha atual, respeitando o alcance de cada um.
 - Redefinir a senha encerra as sessões do usuário: os refresh tokens dele deixam de valer. O mesmo acontece ao inativar ou reativar o usuário.

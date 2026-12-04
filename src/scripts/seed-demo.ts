@@ -130,7 +130,6 @@ async function main() {
       name: "Administrador da Demonstração",
       email: DEMO.adminEmail,
       password: adminPassword,
-      passwordConfirmation: adminPassword,
       type: "ADMIN",
       companyId: company.id,
     },

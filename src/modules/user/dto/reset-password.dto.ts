@@ -1,3 +1,4 @@
+import { IsOptional } from "class-validator";
 import { Match } from "../../../common/validators/match.validator";
 import { IsUserPassword } from "../decorators/is-user-password.decorator";
 
@@ -6,10 +7,12 @@ export class ResetPasswordDto {
   newPassword!: string;
 
   /**
-   * Confirmação: precisa ser igual à senha. Usado apenas na validação; nunca é
-   * persistido.
+   * Confirmação, opcional: quando enviada, precisa ser igual à senha. Usado
+   * apenas na validação; nunca é persistido.
    */
-  // Ver docs/auth.md.
+  // Opcional desde 2026-12-04, pelo mesmo motivo do cadastro (o ADMIN vê a
+  // senha que digita). A troca da própria senha (auth) continua exigindo.
+  @IsOptional()
   @Match("newPassword")
-  newPasswordConfirmation!: string;
+  newPasswordConfirmation?: string;
 }

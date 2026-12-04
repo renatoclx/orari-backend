@@ -23,12 +23,15 @@ export class CreateUserDto {
   password!: string;
 
   /**
-   * Confirmação: precisa ser igual à senha. Usado apenas na validação; nunca é
-   * persistido.
+   * Confirmação, opcional: quando enviada, precisa ser igual à senha. Usado
+   * apenas na validação; nunca é persistido.
    */
-  // Ver docs/auth.md.
+  // Opcional desde 2026-12-04: o ADMIN cria a senha de outra pessoa e a vê ao
+  // digitar (botão de mostrar), então a tela não pede a repetição. Continua
+  // aceita para não quebrar quem ainda a envia. Ver docs/auth.md.
+  @IsOptional()
   @Match("password")
-  passwordConfirmation!: string;
+  passwordConfirmation?: string;
 
   @IsEnum(UserType)
   type!: UserType;
