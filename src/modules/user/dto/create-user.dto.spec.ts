@@ -25,6 +25,12 @@ describe("CreateUserDto", () => {
     await expect(errorsFor(CreateUserDto, payload)).resolves.toEqual([]);
   });
 
+  it("deve aceitar o cadastro sem a confirmação (o ADMIN vê a senha que digita)", async () => {
+    await expect(
+      errorsFor(CreateUserDto, { ...payload, passwordConfirmation: undefined }),
+    ).resolves.toEqual([]);
+  });
+
   it("deve rejeitar confirmação de senha diferente", async () => {
     await expect(
       errorsFor(CreateUserDto, { ...payload, passwordConfirmation: "outra" }),
@@ -93,6 +99,12 @@ describe("ResetPasswordDto", () => {
         newPassword: "nova-senha",
         newPasswordConfirmation: "nova-senha",
       }),
+    ).resolves.toEqual([]);
+  });
+
+  it("deve aceitar a nova senha sem a confirmação", async () => {
+    await expect(
+      errorsFor(ResetPasswordDto, { newPassword: "nova-senha" }),
     ).resolves.toEqual([]);
   });
 
