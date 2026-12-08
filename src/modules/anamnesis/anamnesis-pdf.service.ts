@@ -1,4 +1,5 @@
 import { dirname, join, posix, resolve } from "node:path";
+import { readFile } from "node:fs/promises";
 import { Injectable } from "@nestjs/common";
 // O pdfmake exporta uma instância (module.exports); só o `import =` a mantém inteira.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -42,6 +43,20 @@ const TITLE_FONTS_DIR = resolve(
   "fonts",
   "plus-jakarta-sans",
 );
+
+// Imagem do rosto do mapa de aplicação (assets/anamnesis), lida uma vez e
+// guardada em memória: é fixa, igual para todas as clínicas.
+const APPLICATION_MAP_IMAGE_PATH = resolve(
+  process.cwd(),
+  "assets",
+  "anamnesis",
+  "mapa-rosto.jpg",
+);
+let applicationMapImage: Promise<string> | null = null;
+const loadApplicationMapImage = () =>
+  (applicationMapImage ??= readFile(APPLICATION_MAP_IMAGE_PATH).then(
+    (content) => `data:image/jpeg;base64,${content.toString("base64")}`,
+  ));
 
 // Contato e endereço principais da clínica, sem soft-deleted.
 const companyArgs = {
@@ -140,6 +155,12 @@ export class AnamnesisPdfService {
       includeHistory,
       clinic: this.clinicParty(company),
       clinicLogo: await this.logoDataUrl(company.logoUrl),
+      // Só lê a imagem do mapa quando a ficha tem essa pergunta.
+      applicationMapImage: view.version.questions.some(
+        (question) => question.type === "APPLICATION_MAP",
+      )
+        ? await loadApplicationMapImage()
+        : null,
       client: this.clientParty(client, issuedAt, company.timezone),
     });
     const pdf = await pdfmake.createPdf(definition).getBuffer();

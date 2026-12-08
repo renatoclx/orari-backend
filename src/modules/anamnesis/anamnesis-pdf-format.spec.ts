@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   ageInYears,
+  applicationMapTotal,
   formatAddress,
   formatAnswer,
+  formatDose,
   yesNoDetail,
   formatDate,
   formatDateTime,
@@ -124,5 +126,39 @@ describe("formatAnswer", () => {
     expect(yesNoDetail(q("YES_NO", "Qual?"), { answer: true })).toBeNull();
     expect(yesNoDetail(q("YES_NO", "Qual?"), { answer: false })).toBeNull();
     expect(yesNoDetail(q("SHORT_TEXT"), "Ana")).toBeNull();
+  });
+});
+
+describe("mapa de aplicação", () => {
+  const point = (dose: number, unit: "U" | "ml") => ({
+    x: 10,
+    y: 10,
+    region: "Frontal",
+    dose,
+    unit,
+    via: "IM" as const,
+    color: "#2563EB",
+    date: "2026-12-08",
+  });
+
+  it("formatDose: dose com a unidade, em pt-BR", () => {
+    expect(formatDose({ dose: 6, unit: "U" })).toBe("6 U");
+    expect(formatDose({ dose: 1.5, unit: "ml" })).toBe("1,5 ml");
+  });
+
+  it("applicationMapTotal: soma por unidade, U antes de ml, nunca misturando", () => {
+    expect(applicationMapTotal([point(4, "U"), point(6, "U")])).toBe("10 U");
+    expect(
+      applicationMapTotal([point(1.5, "ml"), point(4, "U"), point(6, "U")]),
+    ).toBe("10 U · 1,5 ml");
+    expect(applicationMapTotal([point(1.5, "ml")])).toBe("1,5 ml");
+  });
+
+  it("formatAnswer: resumo com a quantidade de pontos e o total", () => {
+    const q = { type: "APPLICATION_MAP" as const, detailLabel: null };
+    expect(formatAnswer(q, { points: [point(4, "U"), point(6, "U")] })).toBe(
+      "2 pontos · 10 U",
+    );
+    expect(formatAnswer(q, { points: [point(6, "U")] })).toBe("1 ponto · 6 U");
   });
 });

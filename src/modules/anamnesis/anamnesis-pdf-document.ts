@@ -1,8 +1,15 @@
 import type { Content, TDocumentDefinitions } from "pdfmake/interfaces";
+import type { AnswerValue } from "./anamnesis-answer-rules";
+import type {
+  ApplicationMapAnswer,
+  ApplicationPoint,
+} from "./application-map-rules";
 import {
+  applicationMapTotal,
   formatAnswer,
   formatDate,
   formatDateTime,
+  formatDose,
   yesNoDetail,
 } from "./anamnesis-pdf-format";
 import type { AnamnesisEntryView, AnamnesisView } from "./anamnesis.service";
@@ -26,7 +33,172 @@ export interface AnamnesisPdfInput {
   timeZone: string;
   /** O histórico é controle do profissional: a ficha pode ser impressa sem ele. */
   includeHistory: boolean;
+  /**
+   * Imagem do rosto do mapa de aplicação (data URL JPEG). Só é lida quando a
+   * ficha tem esse tipo de pergunta; sem ela, o mapa sai como resumo em texto.
+   */
+  applicationMapImage: string | null;
 }
+
+// Tamanho do arquivo assets/anamnesis/mapa-rosto.jpg: a altura na página sai
+// da proporção, e os pontos (em % da imagem) caem no mesmo lugar da tela.
+export const APPLICATION_MAP_IMAGE_SIZE = { width: 428, height: 553 };
+const MAP_WIDTH = 200;
+const MAP_HEIGHT =
+  Math.round(
+    ((MAP_WIDTH * APPLICATION_MAP_IMAGE_SIZE.height) /
+      APPLICATION_MAP_IMAGE_SIZE.width) *
+      100,
+  ) / 100;
+const round2 = (value: number) => Math.round(value * 100) / 100;
+
+// "2026-10-20" → "20/10/2026" (a data do ponto é só o dia, sem fuso).
+const formatPointDate = (date: string) => date.split("-").reverse().join("/");
+
+/**
+ * Aplicações anteriores de um ponto, da mais recente para a mais antiga:
+ * "Antes: 10/09/2026 · 1,5 ml · SC; 01/08/2026 · 4 U · ID". Vazio sem histórico.
+ */
+const pointHistoryLine = (point: ApplicationPoint) =>
+  point.history?.length
+    ? `Antes: ${[...point.history]
+        .reverse()
+        .map(
+          (item) =>
+            `${formatPointDate(item.date)} · ${formatDose(item)} · ${item.via}`,
+        )
+        .join("; ")}`
+    : "";
+
+/**
+ * Tabela dos pontos, agrupada pela data da aplicação (uma linha com a data,
+ * depois os pontos), com a Dose total no fim, da data mais antiga para a
+ * mais recente.
+ */
+const applicationMapTable = (points: ApplicationPoint[]) => {
+  // Em ordem de data: a data é informada à mão e a nova aplicação num ponto
+  // antigo muda a data dele, então a ordem dos pontos não é a cronológica.
+  const dates = [...new Set(points.map((point) => point.date))].sort();
+  return {
+    table: {
+      headerRows: 1,
+      dontBreakRows: true,
+      widths: ["*", 50, 28],
+      body: [
+        [
+          { text: "Região", font: "Jakarta", fontSize: 9 },
+          { text: "Dose", font: "Jakarta", fontSize: 9, alignment: "right" },
+          { text: "Via", font: "Jakarta", fontSize: 9, alignment: "center" },
+        ],
+        ...dates.flatMap((date) => {
+          const ofDate = points.filter((point) => point.date === date);
+          return [
+            [
+              // Só a data: a soma das doses fica na Dose total.
+              { text: formatPointDate(date), bold: true, colSpan: 3 },
+              {},
+              {},
+            ],
+            ...ofDate.map((point) => [
+              {
+                // A bolinha da cor liga a linha ao ponto no rosto (sem número).
+                text: [
+                  { text: "● ", color: point.color },
+                  point.region,
+                  // O que já foi feito no mesmo lugar, em letra menor e cinza.
+                  ...(point.history?.length
+                    ? [
+                        {
+                          text: `\n${pointHistoryLine(point)}`,
+                          fontSize: 8,
+                          color: "#71717A",
+                        },
+                      ]
+                    : []),
+                ],
+                margin: [8, 0, 0, 0],
+              },
+              { text: formatDose(point), alignment: "right" as const },
+              { text: point.via, alignment: "center" as const },
+            ]),
+          ];
+        }),
+        [
+          { text: "Dose total", bold: true },
+          {
+            text: applicationMapTotal(points),
+            bold: true,
+            alignment: "right" as const,
+            colSpan: 2,
+          },
+          {},
+        ],
+      ],
+    },
+    layout: "lightHorizontalLines",
+  };
+};
+
+// Até quantos pontos o mapa cabe num bloco que não se divide entre páginas.
+// Acima disso o pdfmake descartaria o bloco inteiro (bloco inquebrável maior
+// que a página).
+const MAP_SIDE_BY_SIDE_MAX = 25;
+
+/**
+ * Mapa de aplicação no papel: a imagem com os pontos desenhados por cima (o
+ * canvas sobe a altura da imagem com relativePosition, sem ocupar espaço) e
+ * a tabela região, dose e via, com o total por unidade.
+ */
+const applicationMapQuestion = (
+  question: Question,
+  { points }: ApplicationMapAnswer,
+  image: string,
+): Content => {
+  const title: Content[] = [
+    { text: question.label, font: "Jakarta" },
+    ...(question.helpText
+      ? [{ text: question.helpText, italics: true, fontSize: 8 }]
+      : []),
+  ];
+  const face = {
+    width: MAP_WIDTH,
+    stack: [
+      { image, width: MAP_WIDTH },
+      {
+        relativePosition: { x: 0, y: -MAP_HEIGHT },
+        canvas: points.map((point) => ({
+          type: "ellipse" as const,
+          x: round2((MAP_WIDTH * point.x) / 100),
+          y: round2((MAP_HEIGHT * point.y) / 100),
+          r1: 5,
+          r2: 5,
+          color: point.color,
+          lineColor: "#ffffff",
+          lineWidth: 1.5,
+        })),
+      },
+    ],
+  };
+  const table = applicationMapTable(points);
+  const margin: [number, number, number, number] = [0, 0, 0, 16];
+
+  // A lista fica sempre ao lado do rosto. Mapa pequeno não se divide entre
+  // páginas; o grande não pode ser inquebrável (o pdfmake o descartaria),
+  // então a lista continua na mesma coluna da página seguinte, com o
+  // cabeçalho repetido.
+  return {
+    unbreakable: points.length <= MAP_SIDE_BY_SIDE_MAX,
+    stack: [
+      ...title,
+      {
+        columns: [face, { width: "*", ...table }],
+        columnGap: 16,
+        margin: [0, 4, 0, 0],
+      },
+    ],
+    margin,
+  } as Content;
+};
 
 const SIGNATURE_LINE_WIDTH = 260;
 // Até este tamanho, a pergunta e a resposta não se separam entre páginas. Uma
@@ -57,7 +229,19 @@ const detailsTable = (party: PdfParty): Content => ({
 const answersOf = (
   questions: Question[],
   entry: AnamnesisEntryView,
-  { onlyAnswered }: { onlyAnswered: boolean },
+  {
+    onlyAnswered,
+    mapImage,
+    latestMaps,
+  }: {
+    onlyAnswered: boolean;
+    mapImage: string | null;
+    /**
+     * Ficha: o mapa é um só e vai acumulando as aplicações, então ele sai como
+     * está no último registro (com os pontos dos acompanhamentos), por pergunta.
+     */
+    latestMaps?: Map<string, AnswerValue>;
+  },
 ): Content[] => {
   const byQuestion = new Map(
     entry.answers.map((answer) => [answer.questionId, answer.value]),
@@ -66,8 +250,22 @@ const answersOf = (
   return questions
     .filter((question) => !onlyAnswered || byQuestion.has(question.id))
     .map((question) => {
-      const detail = yesNoDetail(question, byQuestion.get(question.id));
-      const answer = formatAnswer(question, byQuestion.get(question.id));
+      const value =
+        question.type === "APPLICATION_MAP" && latestMaps?.has(question.id)
+          ? latestMaps.get(question.id)
+          : byQuestion.get(question.id);
+      // Mapa respondido (e com a imagem): a imagem com os pontos e a tabela,
+      // sempre na mesma página que o título.
+      if (question.type === "APPLICATION_MAP" && value && mapImage) {
+        return applicationMapQuestion(
+          question,
+          value as ApplicationMapAnswer,
+          mapImage,
+        );
+      }
+
+      const detail = yesNoDetail(question, value);
+      const answer = formatAnswer(question, value);
       return {
         // O título não fica sozinho no fim da página, longe da resposta.
         unbreakable:
@@ -167,37 +365,60 @@ const signatureBlock = (
 const historySection = (
   questions: Question[],
   followUps: AnamnesisEntryView[],
-): Content[] => [
-  {
-    text: "Acompanhamento do profissional",
-    style: "section",
-    pageBreak: "before",
-  },
-  {
-    text: "Registro de controle profissional, anotado conforme a evolução do cliente. Não requer assinatura.",
-    italics: true,
-    fontSize: 9,
-    margin: [0, 0, 0, 8],
-  },
-  ...(followUps.length === 0
-    ? [{ text: "Nenhum acompanhamento registrado." } as Content]
-    : followUps.map((entry): Content => ({
-        stack: [
-          {
-            text: `${formatDate(entry.consultationDate)} — ${authorOf(entry)}`,
-            bold: true,
-          },
-          { text: entry.evolution ?? "", margin: [0, 2, 0, 4] },
-          ...(entry.answers.length > 0
-            ? [
-                { text: "Respostas atualizadas", italics: true, fontSize: 9 },
-                ...answersOf(questions, entry, { onlyAnswered: true }),
-              ]
-            : []),
-        ],
-        margin: [0, 0, 0, 12],
-      }))),
-];
+): Content[] => {
+  // O mapa de aplicação fica fora do histórico: as aplicações estão no mapa da
+  // ficha, com a data de cada uma; o acompanhamento traz só a evolução.
+  const mapIds = new Set(
+    questions
+      .filter((question) => question.type === "APPLICATION_MAP")
+      .map((question) => question.id),
+  );
+
+  return [
+    {
+      text: "Acompanhamento do profissional",
+      style: "section",
+      pageBreak: "before",
+    },
+    {
+      text: "Registro de controle profissional, anotado conforme a evolução do cliente. Não requer assinatura.",
+      italics: true,
+      fontSize: 9,
+      margin: [0, 0, 0, 8],
+    },
+    ...(followUps.length === 0
+      ? [{ text: "Nenhum acompanhamento registrado." } as Content]
+      : followUps.map((entry): Content => {
+          const answers = entry.answers.filter(
+            (answer) => !mapIds.has(answer.questionId),
+          );
+          return {
+            stack: [
+              {
+                text: `${formatDate(entry.consultationDate)} — ${authorOf(entry)}`,
+                bold: true,
+              },
+              { text: entry.evolution ?? "", margin: [0, 2, 0, 4] },
+              ...(answers.length > 0
+                ? [
+                    {
+                      text: "Respostas atualizadas",
+                      italics: true,
+                      fontSize: 9,
+                    },
+                    ...answersOf(
+                      questions,
+                      { ...entry, answers },
+                      { onlyAnswered: true, mapImage: null },
+                    ),
+                  ]
+                : []),
+            ],
+            margin: [0, 0, 0, 12],
+          };
+        })),
+  ];
+};
 
 /**
  * Definição do documento da ficha (pdfmake). Duas partes:
@@ -218,9 +439,20 @@ export function buildAnamnesisPdf(
     issuedAt,
     timeZone,
     includeHistory,
+    applicationMapImage,
   } = input;
   const [initial, ...followUps] = view.entries;
   const questions = view.version.questions;
+  // Último valor de cada mapa de aplicação: os registros vêm em ordem de data.
+  const latestMaps = new Map<string, AnswerValue>();
+  for (const entry of view.entries) {
+    for (const answer of entry.answers) {
+      const question = questions.find((item) => item.id === answer.questionId);
+      if (question?.type === "APPLICATION_MAP") {
+        latestMaps.set(answer.questionId, answer.value);
+      }
+    }
+  }
 
   return {
     pageSize: "A4",
@@ -277,7 +509,11 @@ export function buildAnamnesisPdf(
         italics: true,
         margin: [0, 0, 0, 6],
       },
-      ...answersOf(questions, initial, { onlyAnswered: false }),
+      ...answersOf(questions, initial, {
+        onlyAnswered: false,
+        mapImage: applicationMapImage,
+        latestMaps,
+      }),
       signatureBlock(client.name, view.version.responsibilityTerm),
       ...(includeHistory ? historySection(questions, followUps) : []),
     ],

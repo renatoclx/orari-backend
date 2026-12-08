@@ -1,6 +1,10 @@
 import { AnamnesisQuestionType } from "../../../generated/prisma/enums";
 import { toZonedParts } from "../../common/time/time-zone";
 import { AnswerValue, YesNoAnswer } from "./anamnesis-answer-rules";
+import {
+  ApplicationMapAnswer,
+  ApplicationPoint,
+} from "./application-map-rules";
 
 // Textos prontos para o PDF (funções puras: a montagem do documento só os junta).
 
@@ -81,6 +85,33 @@ export function formatAddress(address: AddressParts): string {
     .join(" - ");
 }
 
+const number = (value: number) =>
+  value.toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+
+/** Dose de um ponto do mapa com a unidade: "6 U", "1,5 ml". */
+export function formatDose(point: Pick<ApplicationPoint, "dose" | "unit">) {
+  return `${number(point.dose)} ${point.unit}`;
+}
+
+/**
+ * Total do mapa por unidade, U antes de ml: "10 U · 1,5 ml". Unidades
+ * diferentes nunca se somam (toxina em U, preenchedor em ml).
+ */
+export function applicationMapTotal(points: ApplicationPoint[]): string {
+  return (["U", "ml"] as const)
+    .map((unit) => {
+      const ofUnit = points.filter((point) => point.unit === unit);
+      if (ofUnit.length === 0) return null;
+      // Soma em centésimos: as doses têm até 2 casas e assim não acumulam erro.
+      const total =
+        ofUnit.reduce((sum, point) => sum + Math.round(point.dose * 100), 0) /
+        100;
+      return formatDose({ dose: total, unit });
+    })
+    .filter(Boolean)
+    .join(" · ");
+}
+
 interface QuestionForPdf {
   type: AnamnesisQuestionType;
   detailLabel: string | null;
@@ -129,6 +160,11 @@ export function formatAnswer(
       return (value as number).toLocaleString("pt-BR");
     case AnamnesisQuestionType.SCALE:
       return `${value as number} de 10`;
+    case AnamnesisQuestionType.APPLICATION_MAP: {
+      const { points } = value as ApplicationMapAnswer;
+      const count = `${points.length} ${points.length === 1 ? "ponto" : "pontos"}`;
+      return `${count} · ${applicationMapTotal(points)}`;
+    }
     default:
       return value as string;
   }

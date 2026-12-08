@@ -7,6 +7,7 @@ import {
 import { Prisma } from "../../../generated/prisma/client";
 import {
   AnamnesisEntryKind,
+  AnamnesisQuestionType,
   AuditAction,
   PeopleType,
 } from "../../../generated/prisma/enums";
@@ -20,11 +21,16 @@ import { AuditService } from "../audit/audit.service";
 import { AppointmentService } from "../appointment/appointment.service";
 import { CompanyService } from "../company/company.service";
 import { PeopleService } from "../people/people.service";
+import { parseIsoDate } from "./anamnesis-parse";
 import {
   AnswerValue,
-  parseIsoDate,
+  ResolvedAnswer,
   resolveAnswers,
 } from "./anamnesis-answer-rules";
+import {
+  ApplicationMapAnswer,
+  checkApplicationMapHistory,
+} from "./application-map-rules";
 import { currentFichas, replacementOf } from "./anamnesis-replacement";
 import { AnamnesisAccessService } from "./anamnesis-access.service";
 import { AnamnesisCryptoService } from "./anamnesis-crypto.service";
@@ -191,6 +197,12 @@ export class AnamnesisService {
     const answers = resolveAnswers(version.questions, dto.answers, {
       requireAll: true,
     });
+    await this.checkApplicationMaps(
+      null,
+      version.questions,
+      answers,
+      consultationDate,
+    );
     const professionalId =
       await this.accessService.findProfessionalId(currentUser);
 
@@ -519,6 +531,12 @@ export class AnamnesisService {
       dto.answers ?? [],
       { requireAll: false },
     );
+    await this.checkApplicationMaps(
+      id,
+      anamnesis.version.questions,
+      answers,
+      consultationDate,
+    );
     const professionalId =
       await this.accessService.findProfessionalId(currentUser);
 
@@ -590,6 +608,57 @@ export class AnamnesisService {
     }
 
     return date;
+  }
+
+  /**
+   * Mapa de aplicação: um só por ficha, que só cresce (ver
+   * checkApplicationMapHistory). No acompanhamento, compara com o último
+   * registro que respondeu o mapa, na mesma ordem em que a ficha é montada.
+   */
+  private async checkApplicationMaps(
+    anamnesisId: string | null,
+    questions: { id: string; label: string; type: string }[],
+    answers: ResolvedAnswer[],
+    consultationDate: Date,
+  ): Promise<void> {
+    const date = consultationDate.toISOString().slice(0, 10);
+    for (const answer of answers) {
+      const question = questions.find((item) => item.id === answer.questionId);
+      if (question?.type !== AnamnesisQuestionType.APPLICATION_MAP) continue;
+
+      const stored =
+        anamnesisId &&
+        (await this.prisma.anamnesisAnswer.findFirst({
+          where: { questionId: question.id, entry: { anamnesisId } },
+          orderBy: [
+            { entry: { consultationDate: "desc" } },
+            { entry: { createdAt: "desc" } },
+          ],
+          select: {
+            value: true,
+            entry: { select: { consultationDate: true } },
+          },
+        }));
+      const previous = stored
+        ? {
+            points: (
+              JSON.parse(
+                this.cryptoService.decrypt(stored.value),
+              ) as ApplicationMapAnswer
+            ).points,
+            consultationDate: stored.entry.consultationDate
+              .toISOString()
+              .slice(0, 10),
+          }
+        : undefined;
+
+      checkApplicationMapHistory(
+        question.label,
+        answer.value as ApplicationMapAnswer,
+        date,
+        previous,
+      );
+    }
   }
 
   private encryptAnswers(

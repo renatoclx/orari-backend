@@ -186,6 +186,91 @@ describe("AnamnesisPdfService", () => {
       expect(hasImage(pdf)).toBe(true);
     });
 
+    it("com mapa de aplicação respondido, imprime a imagem do rosto", async () => {
+      withLogo(null);
+      anamnesisMock.getView.mockResolvedValue({
+        ...view,
+        version: {
+          ...view.version,
+          questions: [
+            { ...question, type: "APPLICATION_MAP", detailLabel: null },
+          ],
+        },
+        entries: [
+          {
+            ...view.entries[0],
+            answers: [
+              {
+                questionId: "q1",
+                value: {
+                  points: [
+                    {
+                      x: 50,
+                      y: 30,
+                      region: "Frontal",
+                      dose: 4,
+                      unit: "U",
+                      via: "IM",
+                      color: "#2563EB",
+                      date: "2026-10-20",
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      });
+
+      const pdf = await generate();
+
+      expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+      expect(hasImage(pdf)).toBe(true);
+    });
+
+    it("mapa com 100 pontos não some do PDF: a tabela segue nas páginas seguintes", async () => {
+      withLogo(null);
+      const point = (index: number) => ({
+        x: index % 100,
+        y: 50,
+        region: `Região ${index}`,
+        dose: 1,
+        unit: "U",
+        via: "IM",
+        color: "#2563EB",
+        date: "2026-10-20",
+      });
+      anamnesisMock.getView.mockResolvedValue({
+        ...view,
+        version: {
+          ...view.version,
+          questions: [
+            { ...question, type: "APPLICATION_MAP", detailLabel: null },
+          ],
+        },
+        entries: [
+          {
+            ...view.entries[0],
+            answers: [
+              {
+                questionId: "q1",
+                value: {
+                  points: Array.from({ length: 100 }, (_, i) => point(i)),
+                },
+              },
+            ],
+          },
+        ],
+      });
+
+      const pdf = await generate();
+      // O texto do PDF sai em glifos da fonte embutida; o número de páginas
+      // mostra se a tabela foi impressa (um bloco inquebrável maior que a
+      // página seria descartado pelo pdfmake, e o PDF ficaria com uma só).
+      const pages = pdf.toString("latin1").match(/\/Type \/Page\b/g) ?? [];
+      expect(pages.length).toBeGreaterThanOrEqual(3);
+    });
+
     it("sem logo, gera o PDF sem imagem", async () => {
       withLogo(null);
 
