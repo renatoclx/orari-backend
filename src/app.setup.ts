@@ -20,6 +20,9 @@ type Env = Record<string, string | undefined>;
 // Pastas de /uploads abertas a quem tiver o link: só as logos das empresas, que
 // aparecem no portal e no login. Todo o resto exige link assinado.
 const PUBLIC_UPLOAD_FOLDERS = new Set(["companies"]);
+// Pastas que o /uploads nunca entrega, nem com link assinado: as fotos da
+// anamnese só saem pela API, que confere o acesso e decifra.
+const BLOCKED_UPLOAD_FOLDERS = new Set(["anamnesis"]);
 
 /**
  * Porteiro do /uploads, antes dos arquivos estáticos: a foto privada só sai com
@@ -41,6 +44,10 @@ export function uploadsGate(secret: string) {
     }
     const normalized = posix.normalize(relative);
     const folder = normalized.split("/")[1] ?? "";
+    if (BLOCKED_UPLOAD_FOLDERS.has(folder)) {
+      res.sendStatus(403);
+      return;
+    }
     if (PUBLIC_UPLOAD_FOLDERS.has(folder)) {
       next();
       return;

@@ -34,6 +34,12 @@ import {
 import { currentFichas, replacementOf } from "./anamnesis-replacement";
 import { AnamnesisAccessService } from "./anamnesis-access.service";
 import { AnamnesisCryptoService } from "./anamnesis-crypto.service";
+import { AnamnesisImageService } from "./anamnesis-image.service";
+import {
+  buildImageAnswer,
+  ImageAnswer,
+  ImageAnswerInput,
+} from "./image-answer-rules";
 import { CreateAnamnesisEntryDto } from "./dto/create-anamnesis-entry.dto";
 import { CreateAnamnesisDto } from "./dto/create-anamnesis.dto";
 import { FindAnamnesesQueryDto } from "./dto/find-anamneses-query.dto";
@@ -79,6 +85,8 @@ const viewArgs = {
         answers: { select: { questionId: true, value: true } },
       },
     },
+    // Fotos removidas pelo ADMIN: as respostas guardadas ainda as citam.
+    images: { where: { removedAt: { not: null } }, select: { id: true } },
   },
 } satisfies Prisma.AnamnesisDefaultArgs;
 
@@ -153,6 +161,7 @@ export class AnamnesisService {
     private readonly peopleService: PeopleService,
     private readonly companyService: CompanyService,
     private readonly appointmentService: AppointmentService,
+    private readonly imageService: AnamnesisImageService,
   ) {}
 
   /** Abre a ficha do cliente no modelo, gravando o registro inicial. */
@@ -203,6 +212,12 @@ export class AnamnesisService {
       answers,
       consultationDate,
     );
+    const newImageIds = await this.prepareImages(
+      null,
+      version.questions,
+      answers,
+      consultationDate,
+    );
     const professionalId =
       await this.accessService.findProfessionalId(currentUser);
 
@@ -226,6 +241,13 @@ export class AnamnesisService {
             },
           },
           select: { id: true, entries: { select: { id: true } } },
+        });
+        await this.imageService.attach(tx, newImageIds, {
+          companyId,
+          clientId: client.id,
+          userId: currentUser.id,
+          anamnesisId: created.id,
+          entryId: created.entries[0].id,
         });
 
         await this.auditService.record(
@@ -537,6 +559,12 @@ export class AnamnesisService {
       answers,
       consultationDate,
     );
+    const newImageIds = await this.prepareImages(
+      id,
+      anamnesis.version.questions,
+      answers,
+      consultationDate,
+    );
     const professionalId =
       await this.accessService.findProfessionalId(currentUser);
 
@@ -554,6 +582,13 @@ export class AnamnesisService {
           answers: { create: this.encryptAnswers(answers) },
         },
         select: { id: true },
+      });
+      await this.imageService.attach(tx, newImageIds, {
+        companyId,
+        clientId: anamnesis.clientId,
+        userId: currentUser.id,
+        anamnesisId: id,
+        entryId: entry.id,
       });
 
       await this.auditService.record(
@@ -626,29 +661,14 @@ export class AnamnesisService {
       const question = questions.find((item) => item.id === answer.questionId);
       if (question?.type !== AnamnesisQuestionType.APPLICATION_MAP) continue;
 
-      const stored =
-        anamnesisId &&
-        (await this.prisma.anamnesisAnswer.findFirst({
-          where: { questionId: question.id, entry: { anamnesisId } },
-          orderBy: [
-            { entry: { consultationDate: "desc" } },
-            { entry: { createdAt: "desc" } },
-          ],
-          select: {
-            value: true,
-            entry: { select: { consultationDate: true } },
-          },
-        }));
+      const stored = await this.latestStoredAnswer<ApplicationMapAnswer>(
+        anamnesisId,
+        question.id,
+      );
       const previous = stored
         ? {
-            points: (
-              JSON.parse(
-                this.cryptoService.decrypt(stored.value),
-              ) as ApplicationMapAnswer
-            ).points,
-            consultationDate: stored.entry.consultationDate
-              .toISOString()
-              .slice(0, 10),
+            points: stored.value.points,
+            consultationDate: stored.consultationDate,
           }
         : undefined;
 
@@ -659,6 +679,71 @@ export class AnamnesisService {
         previous,
       );
     }
+  }
+
+  /**
+   * Pergunta do tipo Imagem: as fotos se acumulam. Troca o valor enviado pelo
+   * que será gravado (anteriores + novas, cada uma com a data em que entrou) e
+   * devolve os ids das novas, para ligá-las ao registro na transação.
+   */
+  private async prepareImages(
+    anamnesisId: string | null,
+    questions: { id: string; label: string; type: string }[],
+    answers: ResolvedAnswer[],
+    consultationDate: Date,
+  ): Promise<string[]> {
+    const date = consultationDate.toISOString().slice(0, 10);
+    const newIds: string[] = [];
+    for (const answer of answers) {
+      const question = questions.find((item) => item.id === answer.questionId);
+      if (question?.type !== AnamnesisQuestionType.IMAGE) continue;
+
+      const stored = await this.latestStoredAnswer<ImageAnswer>(
+        anamnesisId,
+        question.id,
+      );
+      const next = answer.value as ImageAnswerInput;
+      // Basta olhar as já gravadas: foto nova removida é barrada no attach.
+      const removed = await this.imageService.removedIds(
+        (stored?.value.images ?? []).map((image) => image.id),
+      );
+      const built = buildImageAnswer(
+        question.label,
+        next,
+        date,
+        stored?.value,
+        removed,
+      );
+      answer.value = built.value;
+      newIds.push(...built.newIds);
+    }
+    return newIds;
+  }
+
+  /**
+   * Última resposta guardada da pergunta na ficha, na mesma ordem em que a
+   * ficha é montada (data da consulta e, no mesmo dia, a de gravação).
+   */
+  private async latestStoredAnswer<T>(
+    anamnesisId: string | null,
+    questionId: string,
+  ): Promise<{ value: T; consultationDate: string } | null> {
+    if (!anamnesisId) return null;
+    const stored = await this.prisma.anamnesisAnswer.findFirst({
+      where: { questionId, entry: { anamnesisId } },
+      orderBy: [
+        { entry: { consultationDate: "desc" } },
+        { entry: { createdAt: "desc" } },
+      ],
+      select: { value: true, entry: { select: { consultationDate: true } } },
+    });
+    if (!stored) return null;
+    return {
+      value: JSON.parse(this.cryptoService.decrypt(stored.value)) as T,
+      consultationDate: stored.entry.consultationDate
+        .toISOString()
+        .slice(0, 10),
+    };
   }
 
   private encryptAnswers(
@@ -683,13 +768,34 @@ export class AnamnesisService {
       throw new NotFoundException("Ficha de anamnese não encontrada");
     }
 
+    // Foto removida pelo ADMIN some das respostas (o arquivo já foi apagado).
+    const removedImages = new Set(anamnesis.images.map((image) => image.id));
+    const imageQuestions = new Set(
+      anamnesis.version.questions
+        .filter((question) => question.type === AnamnesisQuestionType.IMAGE)
+        .map((question) => question.id),
+    );
+    const readValue = (questionId: string, stored: string): AnswerValue => {
+      const value = JSON.parse(
+        this.cryptoService.decrypt(stored),
+      ) as AnswerValue;
+      if (!imageQuestions.has(questionId) || removedImages.size === 0) {
+        return value;
+      }
+      return {
+        images: (value as ImageAnswer).images.filter(
+          (image) => !removedImages.has(image.id),
+        ),
+      };
+    };
+
     const entries = anamnesis.entries.map(
       ({ answers, evolution, ...entry }): AnamnesisEntryView => ({
         ...entry,
         evolution: evolution && this.cryptoService.decrypt(evolution),
         answers: answers.map(({ questionId, value }) => ({
           questionId,
-          value: JSON.parse(this.cryptoService.decrypt(value)) as AnswerValue,
+          value: readValue(questionId, value),
         })),
       }),
     );

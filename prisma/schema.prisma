@@ -48,6 +48,8 @@ model User {
   agendaBlocks              AgendaBlock[]
   anamnesisTemplateVersions AnamnesisTemplateVersion[]
   anamnesisEntries          AnamnesisEntry[]
+  anamnesisImagesUploaded   AnamnesisImage[]             @relation("AnamnesisImageUploadedBy")
+  anamnesisImagesRemoved    AnamnesisImage[]             @relation("AnamnesisImageRemovedBy")
   // Adiantamentos de comissão que este usuário lançou.
   commissionAdvances        CommissionAdvance[]
   // Fechamentos de comissão que este usuário fez e os que desfez.
@@ -203,6 +205,7 @@ model Company {
   auditLogs             AuditLog[]
   anamnesisTemplates    AnamnesisTemplate[]
   anamneses             Anamnesis[]
+  anamnesisImages       AnamnesisImage[]
   appointments          Appointment[]
   recurringAppointments RecurringAppointment[]
   plans                 Plan[]
@@ -292,6 +295,7 @@ model People {
   productSales                ProductSale[]
   users                       User[]
   anamnesesAsClient           Anamnesis[]            @relation("AnamnesisClient")
+  anamnesisImagesAsClient     AnamnesisImage[]       @relation("AnamnesisImageClient")
   anamnesisEntriesAsAuthor    AnamnesisEntry[]       @relation("AnamnesisEntryProfessional")
   classGroupsAsProfessional   ClassGroup[]
   classSessionsAsProfessional ClassSession[]
@@ -825,6 +829,7 @@ enum AuditAction {
   ANAMNESIS_LISTED
   ANAMNESIS_ENTRY_CREATED
   ANAMNESIS_PDF_GENERATED
+  ANAMNESIS_IMAGE_REMOVED
   COMPANY_ACCESS_CHANGED
   PORTAL_ACCESS_LINK_CREATED
   PORTAL_CLIENT_CONFIRMED
@@ -878,6 +883,9 @@ enum AnamnesisQuestionType {
   // Mapa de aplicação: pontos marcados numa imagem fixa do rosto (região,
   // dose, unidade, via e cor). Ver docs/business-rules/anamnese.md.
   APPLICATION_MAP
+  // Fotos anexadas pelo profissional, com legenda; os arquivos ficam cifrados
+  // fora do banco (ver AnamnesisImage e docs/business-rules/anamnese.md).
+  IMAGE
 }
 
 // Modelo de ficha de anamnese da empresa. Não é excluído: é inativado (isActive).
@@ -965,6 +973,7 @@ model Anamnesis {
   template AnamnesisTemplate        @relation(fields: [templateId], references: [id])
   version  AnamnesisTemplateVersion @relation(fields: [versionId], references: [id])
   entries  AnamnesisEntry[]
+  images   AnamnesisImage[]
 
   // Uma ficha por cliente e por versão do modelo: quando o modelo muda, o
   // cliente pode ganhar a ficha da versão nova (atualizar a ficha), e a antiga
@@ -994,6 +1003,7 @@ model AnamnesisEntry {
   authorUser         User              @relation(fields: [authorUserId], references: [id])
   authorProfessional People?           @relation("AnamnesisEntryProfessional", fields: [authorProfessionalId], references: [id])
   answers            AnamnesisAnswer[]
+  images             AnamnesisImage[]
 
   @@index([anamnesisId, consultationDate])
   @@map("anamnesis_entries")
@@ -1013,6 +1023,39 @@ model AnamnesisAnswer {
 
   @@unique([entryId, questionId])
   @@map("anamnesis_answers")
+}
+
+// Foto de uma pergunta do tipo Imagem. Os arquivos (foto e miniatura quadrada)
+// ficam cifrados em UPLOADS_DIR/anamnesis/; aqui ficam o dono e a situação.
+// Enviada e ainda não gravada num registro: attachedAt nulo (a limpeza apaga
+// depois de 24 h). Removida pelo ADMIN: removedAt, com quem e o motivo; os
+// arquivos são apagados e a resposta gravada deixa de mostrá-la.
+model AnamnesisImage {
+  id               String    @id @default(uuid())
+  companyId        String
+  clientId         String
+  uploadedByUserId String
+  anamnesisId      String?
+  entryId          String?
+  // Tamanho dos arquivos enviados (antes de cifrar), em bytes.
+  size             Int
+  thumbSize        Int
+  createdAt        DateTime  @default(now())
+  attachedAt       DateTime?
+  removedAt        DateTime?
+  removedByUserId  String?
+  removedReason    String?
+
+  company    Company         @relation(fields: [companyId], references: [id])
+  client     People          @relation("AnamnesisImageClient", fields: [clientId], references: [id])
+  uploadedBy User            @relation("AnamnesisImageUploadedBy", fields: [uploadedByUserId], references: [id])
+  removedBy  User?           @relation("AnamnesisImageRemovedBy", fields: [removedByUserId], references: [id])
+  anamnesis  Anamnesis?      @relation(fields: [anamnesisId], references: [id])
+  entry      AnamnesisEntry? @relation(fields: [entryId], references: [id])
+
+  @@index([companyId, clientId])
+  @@index([attachedAt, createdAt])
+  @@map("anamnesis_images")
 }
 
 /**

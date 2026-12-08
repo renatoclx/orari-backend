@@ -438,3 +438,115 @@ describe("buildAnamnesisPdf: mapa de aplicação", () => {
     expect(history).not.toContain('"Retoque corrugador"');
   });
 });
+
+describe("buildAnamnesisPdf: pergunta Imagem", () => {
+  const imageQuestion = {
+    id: "qi",
+    position: 1,
+    label: "Fotos do tratamento",
+    helpText: null,
+    type: "IMAGE",
+    isRequired: false,
+    options: [],
+    detailLabel: null,
+  };
+  const photo = (id: string, date: string, caption?: string) => ({
+    id,
+    date,
+    ...(caption && { caption }),
+  });
+  const first = [
+    photo("i1", "2026-10-20", "Frente"),
+    photo("i2", "2026-10-20"),
+    photo("i3", "2026-10-20", "Perfil E"),
+    photo("i4", "2026-10-20"),
+    photo("i5", "2026-10-20", "Perfil D"),
+  ];
+  const later = photo("i6", "2026-10-25", "Depois");
+  const thumbs = new Map(
+    ["i1", "i2", "i3", "i4", "i5", "i6"].map((id) => [
+      id,
+      `data:image/jpeg;base64,${id}`,
+    ]),
+  );
+  const imageInput = (followUpImages: unknown[] | null, images = thumbs) => ({
+    ...input,
+    answerImages: images,
+    view: {
+      ...view,
+      version: { ...view.version, questions: [imageQuestion] },
+      entries: [
+        {
+          ...view.entries[0],
+          answers: [{ questionId: "qi", value: { images: first } }],
+        },
+        ...(followUpImages
+          ? [
+              {
+                ...view.entries[1],
+                answers: [
+                  { questionId: "qi", value: { images: followUpImages } },
+                ],
+              },
+            ]
+          : []),
+      ],
+    } as unknown as AnamnesisView,
+  });
+  const fichaText = (definition: object) => {
+    const text = JSON.stringify((definition as { content: unknown }).content);
+    return text.slice(0, text.indexOf("Acompanhamento do profissional"));
+  };
+
+  it("agrupa por data, em ordem, com a data em negrito e miniaturas de 248 pt em linhas de 2", () => {
+    const ficha = fichaText(buildAnamnesisPdf(imageInput([...first, later])));
+
+    expect(ficha).toContain('"Fotos do tratamento"');
+    const d1 = ficha.indexOf('{"text":"20/10/2026","bold":true');
+    const d2 = ficha.indexOf('{"text":"25/10/2026","bold":true');
+    expect(d1).toBeGreaterThan(-1);
+    expect(d2).toBeGreaterThan(d1);
+    expect(ficha).toContain(
+      '"image":"data:image/jpeg;base64,i1","width":248,"height":248',
+    );
+    // 5 fotos em 20/10: duas linhas de 2 e uma de 1.
+    const rows = ficha.match(/"columns":\[/g) ?? [];
+    expect(rows.length).toBe(4);
+    const firstRow = ficha.split('"columns":[')[1];
+    expect(firstRow).toContain("base64,i2");
+    expect(firstRow).not.toContain("base64,i3");
+    expect(ficha.indexOf("base64,i5")).toBeGreaterThan(
+      ficha.indexOf("base64,i4"),
+    );
+    // Legenda embaixo da foto; sem legenda, nada de texto vazio.
+    expect(ficha).toContain('"Perfil D"');
+    expect(ficha).not.toContain('"text":""');
+  });
+
+  it("cantos arredondados: máscara branca por cima de cada miniatura", () => {
+    const ficha = fichaText(buildAnamnesisPdf(imageInput(null)));
+    expect(ficha).toContain('"relativePosition":{"x":0,"y":-248}');
+    expect(ficha).toContain('"type":"polyline"');
+    expect(ficha).toContain('"color":"#ffffff"');
+  });
+
+  it("foto sem miniatura (arquivo sumiu) é omitida sem quebrar o PDF", () => {
+    const partial = new Map(thumbs);
+    partial.delete("i2");
+    const ficha = fichaText(buildAnamnesisPdf(imageInput(null, partial)));
+    expect(ficha).not.toContain("base64,i2");
+    expect(ficha).toContain("base64,i3");
+  });
+
+  it("a ficha mostra as fotos do último registro; o histórico não mostra a pergunta Imagem", () => {
+    const text = JSON.stringify(
+      buildAnamnesisPdf(imageInput([...first, later])).content,
+    );
+    const cut = text.indexOf("Acompanhamento do profissional");
+    expect(text.slice(0, cut)).toContain("base64,i6");
+    const history = text.slice(cut);
+    expect(history).not.toContain("Fotos do tratamento");
+    expect(history).not.toContain("base64,");
+    expect(history).not.toContain("Respostas atualizadas");
+  });
+});

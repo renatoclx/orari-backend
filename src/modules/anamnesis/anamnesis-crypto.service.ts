@@ -30,14 +30,7 @@ export class AnamnesisCryptoService {
   }
 
   encrypt(plainText: string): string {
-    const iv = randomBytes(IV_BYTES);
-    const cipher = createCipheriv(ALGORITHM, this.key, iv);
-    const encrypted = Buffer.concat([
-      cipher.update(plainText, "utf8"),
-      cipher.final(),
-    ]);
-
-    return `${VERSION}:${Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString("base64")}`;
+    return `${VERSION}:${this.encryptBuffer(Buffer.from(plainText, "utf8")).toString("base64")}`;
   }
 
   decrypt(stored: string): string {
@@ -45,11 +38,25 @@ export class AnamnesisCryptoService {
     if (version !== VERSION || !payload) {
       throw new Error("Formato de dado criptografado desconhecido");
     }
+    return this.decryptBuffer(Buffer.from(payload, "base64")).toString("utf8");
+  }
 
-    const bytes = Buffer.from(payload, "base64");
-    const iv = bytes.subarray(0, IV_BYTES);
-    const tag = bytes.subarray(IV_BYTES, IV_BYTES + TAG_BYTES);
-    const encrypted = bytes.subarray(IV_BYTES + TAG_BYTES);
+  /**
+   * Cifra um arquivo (as fotos da anamnese): `IV + tag + texto cifrado`, em
+   * bytes, sem o prefixo de versão (o arquivo não divide espaço com texto).
+   */
+  encryptBuffer(plain: Buffer): Buffer {
+    const iv = randomBytes(IV_BYTES);
+    const cipher = createCipheriv(ALGORITHM, this.key, iv);
+    const encrypted = Buffer.concat([cipher.update(plain), cipher.final()]);
+
+    return Buffer.concat([iv, cipher.getAuthTag(), encrypted]);
+  }
+
+  decryptBuffer(stored: Buffer): Buffer {
+    const iv = stored.subarray(0, IV_BYTES);
+    const tag = stored.subarray(IV_BYTES, IV_BYTES + TAG_BYTES);
+    const encrypted = stored.subarray(IV_BYTES + TAG_BYTES);
 
     try {
       // Tamanho da tag fixo: sem ele, o Node aceitaria uma tag truncada (mais fácil de forjar).
@@ -58,10 +65,7 @@ export class AnamnesisCryptoService {
       });
       decipher.setAuthTag(tag);
 
-      return Buffer.concat([
-        decipher.update(encrypted),
-        decipher.final(),
-      ]).toString("utf8");
+      return Buffer.concat([decipher.update(encrypted), decipher.final()]);
     } catch {
       // Chave errada, valor alterado ou truncado; sem detalhes do motivo na mensagem.
       throw new Error("Não foi possível decifrar o dado da anamnese");

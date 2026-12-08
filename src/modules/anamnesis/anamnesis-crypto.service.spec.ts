@@ -70,3 +70,26 @@ describe("AnamnesisCryptoService", () => {
     expect(() => service.decrypt("v9:abc")).toThrow("Formato");
   });
 });
+
+describe("AnamnesisCryptoService: arquivos (fotos)", () => {
+  const service = serviceWith(newKey());
+  const photo = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5]);
+
+  it("encryptBuffer/decryptBuffer: ida e volta", () => {
+    expect(service.decryptBuffer(service.encryptBuffer(photo))).toEqual(photo);
+  });
+
+  it("cada gravação usa um IV novo", () => {
+    expect(service.encryptBuffer(photo)).not.toEqual(
+      service.encryptBuffer(photo),
+    );
+  });
+
+  it("conteúdo alterado falha na leitura", () => {
+    const stored = service.encryptBuffer(photo);
+    stored[stored.length - 1] ^= 0xff;
+    expect(() => service.decryptBuffer(stored)).toThrow(
+      "Não foi possível decifrar",
+    );
+  });
+});

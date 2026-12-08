@@ -8,11 +8,14 @@ import request from "supertest";
 import { afterEach, describe, expect, it } from "vitest";
 import { Prisma } from "../generated/prisma/client";
 import { configureApp, isSwaggerEnabled } from "./app.setup";
+import { signUploadPath } from "./common/storage/signed-upload-url";
 
 // Segredo dos links assinados de /uploads (o JWT_SECRET de verdade, na API).
 const JWT_SECRET = "segredo-de-teste";
 const PHOTO = "/uploads/people/3f2b8c1e-1d2a-4b5c-9e8f-0a1b2c3d4e5f.jpg";
 const LOGO = "/uploads/companies/3f2b8c1e-1d2a-4b5c-9e8f-0a1b2c3d4e5f.png";
+const ANAMNESIS_IMAGE =
+  "/uploads/anamnesis/3f2b8c1e-1d2a-4b5c-9e8f-0a1b2c3d4e5f.bin";
 
 // Rota mínima: devolve o IP que a API enxerga, para testar o trust proxy.
 @Controller()
@@ -173,7 +176,7 @@ describe("configureApp", () => {
     const startWithFiles = async () => {
       root = await mkdtemp(join(tmpdir(), "orari-gate-"));
       process.env.UPLOADS_DIR = root;
-      for (const path of [PHOTO, LOGO]) {
+      for (const path of [PHOTO, LOGO, ANAMNESIS_IMAGE]) {
         const file = join(root, path.replace("/uploads/", ""));
         await mkdir(join(file, ".."), { recursive: true });
         await writeFile(file, "img");
@@ -212,6 +215,13 @@ describe("configureApp", () => {
       await http
         .get(`/uploads/companies/..%2Fpeople%2F${PHOTO.split("/").pop()}`)
         .expect(404);
+    });
+
+    it("nunca entrega as fotos da anamnese, nem com assinatura (403)", async () => {
+      const http = await startWithFiles();
+
+      await http.get(ANAMNESIS_IMAGE).expect(403);
+      await http.get(signUploadPath(ANAMNESIS_IMAGE, JWT_SECRET)).expect(403);
     });
 
     it("serve a logo sem assinatura", async () => {

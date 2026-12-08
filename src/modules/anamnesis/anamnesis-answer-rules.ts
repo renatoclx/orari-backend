@@ -6,6 +6,11 @@ import {
   validateApplicationMap,
 } from "./application-map-rules";
 import { AnamnesisAnswerDto } from "./dto/anamnesis-answer.dto";
+import {
+  ImageAnswer,
+  ImageAnswerInput,
+  validateImageAnswer,
+} from "./image-answer-rules";
 
 // Limite do texto de uma resposta (ver docs/business-rules/anamnese.md, "Anamnese").
 export const MAX_TEXT_ANSWER = 5000;
@@ -27,8 +32,15 @@ export interface YesNoAnswer {
 }
 
 // Forma em que cada tipo de resposta é guardado (em JSON, criptografado).
+// Imagem: chega sem data (ImageAnswerInput) e é gravada com ela (ImageAnswer).
 export type AnswerValue =
-  string | number | string[] | YesNoAnswer | ApplicationMapAnswer;
+  | string
+  | number
+  | string[]
+  | YesNoAnswer
+  | ApplicationMapAnswer
+  | ImageAnswerInput
+  | ImageAnswer;
 
 export interface ResolvedAnswer {
   questionId: string;
@@ -104,6 +116,9 @@ export function validateAnswerValue(
 
     case AnamnesisQuestionType.APPLICATION_MAP:
       return validateApplicationMap(value, fail);
+
+    case AnamnesisQuestionType.IMAGE:
+      return validateImageAnswer(value, fail);
   }
 }
 
