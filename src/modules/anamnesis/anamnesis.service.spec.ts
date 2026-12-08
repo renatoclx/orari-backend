@@ -19,6 +19,7 @@ import { CompanyService } from "../company/company.service";
 import { PeopleService } from "../people/people.service";
 import { AnamnesisAccessService } from "./anamnesis-access.service";
 import { AnamnesisCryptoService } from "./anamnesis-crypto.service";
+import { AnamnesisImageService } from "./anamnesis-image.service";
 import { AnamnesisService } from "./anamnesis.service";
 
 const containing = (expected: object): unknown =>
@@ -49,6 +50,7 @@ describe("AnamnesisService", () => {
   const peopleMock = { findOne: vi.fn() };
   const companyMock = { getTimeZone: vi.fn() };
   const appointmentMock = { findOne: vi.fn() };
+  const imageMock = { attach: vi.fn(), removedIds: vi.fn() };
   // Criptografia reversível e visível nos testes: "enc(" + texto + ")".
   const cryptoMock = {
     encrypt: vi.fn((text: string) => `enc(${text})`),
@@ -77,6 +79,18 @@ describe("AnamnesisService", () => {
       detailLabel: null,
     },
   ];
+  // Pergunta do tipo Imagem e ids de foto (UUID) usados nos testes de fotos.
+  const imageQuestion = {
+    ...questions[0],
+    id: "qi",
+    label: "Fotos",
+    type: "IMAGE",
+    detailLabel: null,
+    isRequired: false,
+  };
+  const IMG_1 = "11111111-1111-4111-8111-111111111111";
+  const IMG_2 = "22222222-2222-4222-8222-222222222222";
+  const IMG_3 = "33333333-3333-4333-8333-333333333333";
   const template = {
     id: "template-1",
     isActive: true,
@@ -96,6 +110,7 @@ describe("AnamnesisService", () => {
     client: { id: "client-1", name: "Cliente" },
     template: { id: "template-1", name: "Fisioterapia" },
     version: { id: "version-2", version: 2, questions },
+    images: [] as { id: string }[],
     entries: [
       {
         id: "entry-1",
@@ -144,6 +159,7 @@ describe("AnamnesisService", () => {
     });
     prismaMock.anamnesis.findFirst.mockResolvedValue(storedView);
     prismaMock.anamnesisEntry.create.mockResolvedValue({ id: "entry-3" });
+    imageMock.removedIds.mockResolvedValue(new Set());
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -155,6 +171,7 @@ describe("AnamnesisService", () => {
         { provide: PeopleService, useValue: peopleMock },
         { provide: CompanyService, useValue: companyMock },
         { provide: AppointmentService, useValue: appointmentMock },
+        { provide: AnamnesisImageService, useValue: imageMock },
       ],
     }).compile();
 
@@ -162,6 +179,60 @@ describe("AnamnesisService", () => {
   });
 
   describe("create", () => {
+    describe("pergunta do tipo Imagem", () => {
+      beforeEach(() => {
+        prismaMock.anamnesisTemplate.findFirst.mockResolvedValueOnce({
+          ...template,
+          versions: [{ id: "version-2", questions: [imageQuestion] }],
+        });
+      });
+      const withImages = (images: unknown[]) => ({
+        ...dto,
+        answers: [{ questionId: "qi", value: { images } }],
+      });
+
+      it("grava as fotos com a data da consulta e as liga ao registro na mesma transação", async () => {
+        await service.create(
+          withImages([{ id: IMG_1, caption: " Frente " }, { id: IMG_2 }]),
+          adminUser,
+        );
+
+        const args = prismaMock.anamnesis.create.mock.calls[0][0] as {
+          data: { entries: { create: { answers: { create: unknown } } } };
+        };
+        expect(args.data.entries.create.answers.create).toEqual([
+          {
+            question: { connect: { id: "qi" } },
+            value: `enc(${JSON.stringify({
+              images: [
+                { id: IMG_1, caption: "Frente", date: "2026-10-20" },
+                { id: IMG_2, date: "2026-10-20" },
+              ],
+            })})`,
+          },
+        ]);
+        expect(imageMock.attach).toHaveBeenCalledWith(
+          prismaMock,
+          [IMG_1, IMG_2],
+          {
+            companyId: COMPANY_ID,
+            clientId: "client-1",
+            userId: adminUser.id,
+            anamnesisId: "anamnesis-1",
+            entryId: "entry-1",
+          },
+        );
+      });
+
+      it("resposta inválida não liga foto nenhuma (400)", async () => {
+        await expect(
+          service.create(withImages([{ id: "nao-e-uuid" }]), adminUser),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        expect(imageMock.attach).not.toHaveBeenCalled();
+        expect(prismaMock.anamnesis.create).not.toHaveBeenCalled();
+      });
+    });
+
     it("mapa de aplicação: recusa (400) ponto com data depois da consulta, sem gravar", async () => {
       prismaMock.anamnesisTemplate.findFirst.mockResolvedValueOnce({
         ...template,
@@ -365,6 +436,33 @@ describe("AnamnesisService", () => {
   });
 
   describe("findOne", () => {
+    it("esconde as fotos removidas pelo ADMIN", async () => {
+      const images = [
+        { id: IMG_1, date: "2026-10-20" },
+        { id: IMG_2, date: "2026-10-20" },
+      ];
+      prismaMock.anamnesis.findFirst.mockResolvedValue({
+        ...storedView,
+        version: { ...storedView.version, questions: [imageQuestion] },
+        images: [{ id: IMG_1 }],
+        entries: [
+          {
+            ...storedView.entries[0],
+            answers: [
+              { questionId: "qi", value: `enc(${JSON.stringify({ images })})` },
+            ],
+          },
+        ],
+      });
+
+      const view = await service.findOne("anamnesis-1", adminUser);
+
+      expect(view.entries[0].answers[0].value).toEqual({
+        images: [images[1]],
+      });
+      expect(view.current[0].value).toEqual({ images: [images[1]] });
+    });
+
     it("decifra, monta a situação atual pela resposta mais recente e audita a leitura", async () => {
       const view = await service.findOne("anamnesis-1", adminUser, "10.0.0.1");
 
@@ -731,6 +829,107 @@ describe("AnamnesisService", () => {
           data: containing({ answers: { create: [] } }),
         }),
       );
+    });
+
+    describe("pergunta do tipo Imagem", () => {
+      const previous = {
+        images: [{ id: IMG_1, caption: "Antes", date: "2026-10-20" }],
+      };
+
+      beforeEach(() => {
+        prismaMock.anamnesis.findFirst
+          .mockReset()
+          .mockResolvedValueOnce({
+            ...fichaForEntry,
+            version: { version: 1, questions: [imageQuestion] },
+          })
+          .mockResolvedValue(storedView);
+        prismaMock.anamnesisAnswer.findFirst.mockResolvedValue({
+          value: `enc(${JSON.stringify(previous)})`,
+          entry: { consultationDate: new Date("2026-10-20T00:00:00Z") },
+        });
+      });
+      const withImages = (images: unknown[]) => ({
+        evolution: "Depois",
+        consultationDate: "2026-10-25",
+        answers: [{ questionId: "qi", value: { images } }],
+      });
+
+      it("acumula: mantém as anteriores, data nas novas e liga só as novas", async () => {
+        await service.addEntry(
+          "anamnesis-1",
+          withImages([{ id: IMG_1, caption: "Antes" }, { id: IMG_2 }]),
+          adminUser,
+        );
+
+        expect(imageMock.removedIds).toHaveBeenCalledWith([IMG_1]);
+        expect(prismaMock.anamnesisEntry.create).toHaveBeenCalledWith(
+          containing({
+            data: containing({
+              answers: {
+                create: [
+                  {
+                    question: { connect: { id: "qi" } },
+                    value: `enc(${JSON.stringify({
+                      images: [
+                        { id: IMG_1, caption: "Antes", date: "2026-10-20" },
+                        { id: IMG_2, date: "2026-10-25" },
+                      ],
+                    })})`,
+                  },
+                ],
+              },
+            }),
+          }),
+        );
+        expect(imageMock.attach).toHaveBeenCalledWith(prismaMock, [IMG_2], {
+          companyId: COMPANY_ID,
+          clientId: "client-1",
+          userId: adminUser.id,
+          anamnesisId: "anamnesis-1",
+          entryId: "entry-3",
+        });
+      });
+
+      it("foto removida pelo ADMIN fica de fora da comparação", async () => {
+        imageMock.removedIds.mockResolvedValue(new Set([IMG_1]));
+        await service.addEntry(
+          "anamnesis-1",
+          withImages([{ id: IMG_3 }]),
+          adminUser,
+        );
+        expect(imageMock.attach).toHaveBeenCalledWith(
+          prismaMock,
+          [IMG_3],
+          containing({ entryId: "entry-3" }),
+        );
+      });
+
+      it("recusa (400) retirar foto anterior, sem gravar nem ligar", async () => {
+        await expect(
+          service.addEntry(
+            "anamnesis-1",
+            withImages([{ id: IMG_2 }]),
+            adminUser,
+          ),
+        ).rejects.toThrow(
+          "as fotos de consultas anteriores não podem ser alteradas nem retiradas",
+        );
+        expect(prismaMock.anamnesisEntry.create).not.toHaveBeenCalled();
+        expect(imageMock.attach).not.toHaveBeenCalled();
+      });
+
+      it("recusa (400) foto removida enquanto o formulário estava aberto", async () => {
+        imageMock.removedIds.mockResolvedValue(new Set([IMG_1]));
+        await expect(
+          service.addEntry(
+            "anamnesis-1",
+            withImages([{ id: IMG_1, caption: "Antes" }]),
+            adminUser,
+          ),
+        ).rejects.toThrow("foto 1: esta foto foi removida da ficha");
+        expect(prismaMock.anamnesisEntry.create).not.toHaveBeenCalled();
+      });
     });
 
     describe("mapa de aplicação", () => {

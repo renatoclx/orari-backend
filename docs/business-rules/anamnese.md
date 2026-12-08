@@ -24,12 +24,29 @@ isso o acesso é restrito, as respostas são criptografadas e toda ação fica r
 - Um modelo precisa de ao menos uma pergunta. A ordem é a da lista enviada: o servidor numera as perguntas de 1 em diante, e o cliente não informa posição.
 - A ordem das perguntas pode ser alterada no frontend antes de enviar para salvar.
 - O texto da pergunta é obrigatório. O texto de ajuda é opcional.
-- Tipos: texto curto, texto longo, sim ou não, escolha única, escolha múltipla, número, data e escala de 0 a 10.
+- Tipos: texto curto, texto longo, sim ou não, escolha única, escolha múltipla, número, data, escala de 0 a 10, **mapa de aplicação** e **imagem** (ver abaixo).
 - Escolha única e múltipla exigem ao menos 2 opções, sem repetir; os demais tipos não aceitam opções.
 - A pergunta de sim ou não pode ter um texto de detalhe (ex.: "Qual?"); o detalhe só vale quando a resposta é "sim".
 - Cada pergunta é obrigatória ou opcional.
 - Limites: texto da pergunta até 400 caracteres, ajuda até 500, opção até 100, até 100 perguntas por modelo, resposta de texto até 5.000 caracteres e evolução até 10.000.
-- Não há perguntas condicionais, anexos nem imagens nesta versão.
+- Não há perguntas condicionais nem anexos de arquivo nesta versão.
+- **Montagem da ficha:** cada informação é uma pergunta. Ex.: para estética, mapa de aplicação ("Pontos de aplicação"), imagem ("Fotos antes e depois", com a legenda de cada foto) e texto longo ("Observações sobre o resultado").
+
+### Mapa de aplicação
+
+- Resposta: a lista de pontos marcados sobre a imagem do rosto, de 1 a 100. Cada ponto tem a posição (% da imagem), a região (até 100 caracteres), a dose (maior que zero, até 9.999, duas casas), a unidade (U ou ml), a via (intradérmica, subcutânea ou intramuscular), a cor e a data da aplicação.
+- O mapa é **um só por ficha e só cresce**: no acompanhamento, os pontos anteriores vêm na mesma ordem e no mesmo lugar. Um ponto anterior pode receber uma **nova aplicação**: os valores antigos vão para o histórico do ponto (até 50), mostrado como "Antes: …". Alterar ou retirar um ponto anterior sem levá-lo ao histórico é recusado (400).
+- A data de cada aplicação não pode ser depois da data da consulta.
+- A situação atual mostra o mapa com todos os pontos, agrupados por data (em ordem cronológica), e a dose total por unidade; a linha do tempo traz só a evolução.
+
+### Imagem (fotos)
+
+- Resposta: de 1 a 20 fotos, cada uma com **legenda** opcional (até 200 caracteres). A data de cada foto é a da consulta em que entrou, definida pelo servidor.
+- As fotos **se acumulam** a cada registro (antes e depois): as anteriores vêm primeiro, iguais e na mesma ordem, e não podem ser alteradas nem retiradas (400).
+- A foto é reduzida no navegador (até 1.600 px no lado maior, mais uma miniatura quadrada de 480 px) e enviada antes de gravar o registro (`POST /anamnesis/images`, JPEG ou PNG conferido pelo conteúdo; até 5 MB a foto e 200 KB a miniatura). Fica **pendente** até o registro que a cita ser gravado, e só pode ser usada pelo mesmo usuário, para o mesmo cliente. Pendentes há mais de 24 horas são apagadas (job de hora em hora).
+- Os arquivos ficam **cifrados** (AES-256-GCM, a mesma chave das respostas) em `uploads/anamnesis` e só saem pela API (`GET /anamnesis/images/:id?variant=full|thumb`, com o mesmo acesso da ficha); a pasta é recusada (403) no `/uploads` público, mesmo com link assinado. Entram no backup diário dos uploads.
+- O **ADMIN** pode remover uma foto gravada informando o **motivo** (até 500 caracteres): o arquivo é apagado, a foto some da ficha e do PDF, e a remoção fica na auditoria (`ANAMNESIS_IMAGE_REMOVED`, com o motivo). Um registro que ainda cite a foto removida é recusado (400).
+- Ao atualizar a ficha para uma versão nova do modelo, as fotos **não** são levadas: ficam na ficha antiga, que continua consultável.
 
 ### Fichas e acompanhamentos
 
@@ -77,13 +94,14 @@ isso o acesso é restrito, as respostas são criptografadas e toda ação fica r
 - A ficha é exportada em PDF, **gerado no backend**; a impressão é feita pelo frontend.
 - O PDF tem duas partes. A **ficha** é o que o cliente assina: traz como título o nome do modelo (centralizado), os **dados do cliente** (nome, idade, CPF, telefone e endereço principais), uma linha separando as respostas, as respostas do **registro inicial** (não as atualizações posteriores, para que o papel assinado reflita o que o cliente declarou), o **termo de responsabilidade** da versão, se houver (justificado), e a linha de assinatura **só do cliente**, centralizada, com o nome dele e a data a preencher. A assinatura é conferida manualmente.
 - No sim ou não, a resposta é "Sim" ou "Não", e o detalhe vem abaixo, com a pergunta auxiliar (ex.: "Qual?") em negrito. A pergunta e a resposta não se separam entre páginas, salvo resposta muito longa (acima de ~1.200 caracteres), que quebra normalmente. O termo e a assinatura também ficam juntos.
-- O **histórico de acompanhamento** vem em página própria: cada registro com a data da consulta, o profissional (ou o usuário, sem vínculo), a evolução e as respostas atualizadas. É controle do profissional, anotado conforme a evolução do cliente, e **não leva assinatura**. A ficha continua como foi assinada: o histórico só cresce, com novos acompanhamentos.
+- O **histórico de acompanhamento** vem em página própria: cada registro com a data da consulta, o profissional (ou o usuário, sem vínculo), a evolução e as respostas atualizadas (o mapa e as fotos ficam de fora: estão na ficha, com a data de cada item). É controle do profissional, anotado conforme a evolução do cliente, e **não leva assinatura**. A ficha continua como foi assinada: o histórico só cresce, com novos acompanhamentos.
 - Como o histórico é do profissional, o PDF pode ser emitido **sem ele** (`includeHistory=false`), para a via do cliente. O padrão é incluí-lo.
 - A clínica aparece só no cabeçalho de todas as páginas: a **logomarca**, centralizada, quando existe e é PNG ou JPEG (o único formato aceito no upload); sem logo, ou com um valor que não seja um arquivo de logo válido, o nome da clínica, sem erro. O rodapé traz a data e hora da emissão no fuso da empresa, a versão do modelo e a paginação.
+- Na ficha, o **mapa de aplicação** sai como está no último registro: a imagem do rosto com os pontos e, ao lado, a lista por data com a dose total. As **fotos** também saem todas, agrupadas por data em ordem cronológica, duas por linha (miniaturas quadradas com cantos arredondados) e com a legenda embaixo; foto sem arquivo é omitida sem impedir o PDF.
 - Os títulos (o da ficha, as seções e as perguntas principais) usam a fonte do sistema, Plus Jakarta Sans (licença OFL, em `assets/fonts`); o restante usa Roboto.
 - Cada geração de PDF fica registrada na auditoria, e o arquivo só é entregue se o registro for gravado. O PDF não é guardado em cache.
 
 ### Fora desta versão
 
 - Banco de perguntas reutilizáveis entre modelos (duplicar um modelo existente é uma possibilidade, ainda não decidida).
-- Perguntas condicionais, anexos e imagens, assinatura digital.
+- Perguntas condicionais, anexos de arquivo, assinatura digital, anotações desenhadas sobre as fotos.

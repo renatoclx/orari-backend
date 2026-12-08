@@ -1,4 +1,4 @@
-import type { Content, TDocumentDefinitions } from "pdfmake/interfaces";
+import type { Column, Content, TDocumentDefinitions } from "pdfmake/interfaces";
 import type { AnswerValue } from "./anamnesis-answer-rules";
 import type {
   ApplicationMapAnswer,
@@ -13,6 +13,7 @@ import {
   yesNoDetail,
 } from "./anamnesis-pdf-format";
 import type { AnamnesisEntryView, AnamnesisView } from "./anamnesis.service";
+import type { AnamnesisImageRef, ImageAnswer } from "./image-answer-rules";
 
 type Question = AnamnesisView["version"]["questions"][number];
 
@@ -38,7 +39,16 @@ export interface AnamnesisPdfInput {
    * ficha tem esse tipo de pergunta; sem ela, o mapa sai como resumo em texto.
    */
   applicationMapImage: string | null;
+  /**
+   * Miniaturas das fotos das perguntas do tipo Imagem (id → data URL). Foto
+   * sem miniatura (arquivo ausente) fica de fora do PDF.
+   */
+  answerImages?: Map<string, string>;
 }
+
+// Perguntas que acumulam a cada registro: a ficha mostra o último valor, e o
+// histórico não as repete (cada item já traz a própria data).
+const ACCUMULATING_TYPES = new Set(["APPLICATION_MAP", "IMAGE"]);
 
 // Tamanho do arquivo assets/anamnesis/mapa-rosto.jpg: a altura na página sai
 // da proporção, e os pontos (em % da imagem) caem no mesmo lugar da tela.
@@ -200,6 +210,142 @@ const applicationMapQuestion = (
   } as Content;
 };
 
+// Fotos no papel: miniaturas quadradas (a de 480 px, o PDF fica leve), duas
+// por linha, com os cantos arredondados como na tela.
+const THUMB_SIZE = 248;
+const THUMBS_PER_ROW = 2;
+const THUMB_GAP = 16;
+const THUMB_RADIUS = 6;
+
+/**
+ * O pdfmake não recorta imagem: os cantos arredondados são quatro "cantos"
+ * brancos desenhados por cima (o quadrado do canto menos o quarto de círculo).
+ */
+const roundedCorners = (): Content => {
+  const r = THUMB_RADIUS;
+  const s = THUMB_SIZE;
+  const steps = 6;
+  // cx, cy: centro do arco; vx, vy: o vértice do quadrado (ponta do canto).
+  const corner = (
+    cx: number,
+    cy: number,
+    vx: number,
+    vy: number,
+    start: number,
+  ) => {
+    const arc = Array.from({ length: steps + 1 }, (_, index) => {
+      const angle = ((start + (90 * index) / steps) * Math.PI) / 180;
+      return {
+        x: round2(cx + r * Math.cos(angle)),
+        y: round2(cy + r * Math.sin(angle)),
+      };
+    });
+    // A máscara passa meio ponto para fora da foto: sem isso, a borda da
+    // imagem aparece como um fio claro na quina.
+    const out = 0.5;
+    const dx = vx === 0 ? -out : out;
+    const dy = vy === 0 ? -out : out;
+    const push = ({ x, y }: { x: number; y: number }) => ({
+      x: x === vx ? x + dx : x,
+      y: y === vy ? y + dy : y,
+    });
+    return {
+      type: "polyline" as const,
+      closePath: true,
+      points: [
+        { x: vx + dx, y: vy + dy },
+        push(arc[0]),
+        ...arc,
+        push(arc[arc.length - 1]),
+      ],
+      // Só preenchimento: um contorno comeria a borda da foto perto do canto.
+      color: "#ffffff",
+    };
+  };
+  return {
+    relativePosition: { x: 0, y: -THUMB_SIZE },
+    canvas: [
+      corner(r, r, 0, 0, 180),
+      corner(s - r, r, s, 0, 270),
+      corner(s - r, s - r, s, s, 0),
+      corner(r, s - r, 0, s, 90),
+    ],
+  };
+};
+
+const thumbCell = (image: AnamnesisImageRef, dataUrl: string): Column => ({
+  width: THUMB_SIZE,
+  stack: [
+    { image: dataUrl, width: THUMB_SIZE, height: THUMB_SIZE },
+    roundedCorners(),
+    // Legenda embaixo da foto; sem legenda, nenhum texto.
+    ...(image.caption
+      ? [
+          {
+            text: image.caption,
+            fontSize: 8,
+            margin: [0, 2, 0, 0] as [number, number, number, number],
+          },
+        ]
+      : []),
+  ],
+});
+
+/**
+ * Pergunta do tipo Imagem: as fotos agrupadas pela data em que entraram (em
+ * ordem cronológica), em linhas de quatro miniaturas com a legenda embaixo.
+ */
+const imageQuestion = (
+  question: Question,
+  { images }: ImageAnswer,
+  thumbs: Map<string, string>,
+): Content => {
+  const byDate = new Map<string, Column[]>();
+  for (const image of images) {
+    const dataUrl = thumbs.get(image.id);
+    if (!dataUrl) continue;
+    const cells = byDate.get(image.date) ?? [];
+    cells.push(thumbCell(image, dataUrl));
+    byDate.set(image.date, cells);
+  }
+
+  const groups = [...byDate.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .flatMap(([date, cells]) => {
+      const rows: Content[] = [];
+      for (let index = 0; index < cells.length; index += THUMBS_PER_ROW) {
+        rows.push({
+          columns: cells.slice(index, index + THUMBS_PER_ROW),
+          columnGap: THUMB_GAP,
+          margin: [0, 0, 0, 8],
+        });
+      }
+      // A data não fica sozinha no fim da página: vai com a primeira linha.
+      const [firstRow, ...rest] = rows;
+      return [
+        {
+          unbreakable: true,
+          stack: [
+            { text: formatPointDate(date), bold: true, margin: [0, 4, 0, 4] },
+            firstRow,
+          ],
+        },
+        ...rest.map((row) => ({ unbreakable: true, stack: [row] })),
+      ];
+    });
+
+  return {
+    stack: [
+      { text: question.label, font: "Jakarta" },
+      ...(question.helpText
+        ? [{ text: question.helpText, italics: true, fontSize: 8 }]
+        : []),
+      ...(groups.length > 0 ? groups : [{ text: "--", margin: [0, 2, 0, 0] }]),
+    ],
+    margin: [0, 0, 0, 16],
+  } as Content;
+};
+
 const SIGNATURE_LINE_WIDTH = 260;
 // Até este tamanho, a pergunta e a resposta não se separam entre páginas. Uma
 // resposta maior (texto longo vai a 5.000 caracteres) pode passar de uma
@@ -233,9 +379,12 @@ const answersOf = (
     onlyAnswered,
     mapImage,
     latestMaps,
+    images,
   }: {
     onlyAnswered: boolean;
     mapImage: string | null;
+    /** Miniaturas das fotos (id → data URL). */
+    images?: Map<string, string>;
     /**
      * Ficha: o mapa é um só e vai acumulando as aplicações, então ele sai como
      * está no último registro (com os pontos dos acompanhamentos), por pergunta.
@@ -251,9 +400,16 @@ const answersOf = (
     .filter((question) => !onlyAnswered || byQuestion.has(question.id))
     .map((question) => {
       const value =
-        question.type === "APPLICATION_MAP" && latestMaps?.has(question.id)
+        ACCUMULATING_TYPES.has(question.type) && latestMaps?.has(question.id)
           ? latestMaps.get(question.id)
           : byQuestion.get(question.id);
+      if (question.type === "IMAGE" && value) {
+        return imageQuestion(
+          question,
+          value as ImageAnswer,
+          images ?? new Map<string, string>(),
+        );
+      }
       // Mapa respondido (e com a imagem): a imagem com os pontos e a tabela,
       // sempre na mesma página que o título.
       if (question.type === "APPLICATION_MAP" && value && mapImage) {
@@ -366,11 +522,11 @@ const historySection = (
   questions: Question[],
   followUps: AnamnesisEntryView[],
 ): Content[] => {
-  // O mapa de aplicação fica fora do histórico: as aplicações estão no mapa da
-  // ficha, com a data de cada uma; o acompanhamento traz só a evolução.
+  // O mapa de aplicação e as fotos ficam fora do histórico: estão na ficha,
+  // com a data de cada item; o acompanhamento traz só a evolução.
   const mapIds = new Set(
     questions
-      .filter((question) => question.type === "APPLICATION_MAP")
+      .filter((question) => ACCUMULATING_TYPES.has(question.type))
       .map((question) => question.id),
   );
 
@@ -440,15 +596,17 @@ export function buildAnamnesisPdf(
     timeZone,
     includeHistory,
     applicationMapImage,
+    answerImages,
   } = input;
   const [initial, ...followUps] = view.entries;
   const questions = view.version.questions;
-  // Último valor de cada mapa de aplicação: os registros vêm em ordem de data.
+  // Último valor de cada mapa e de cada pergunta de fotos: os registros vêm em
+  // ordem de data.
   const latestMaps = new Map<string, AnswerValue>();
   for (const entry of view.entries) {
     for (const answer of entry.answers) {
       const question = questions.find((item) => item.id === answer.questionId);
-      if (question?.type === "APPLICATION_MAP") {
+      if (question && ACCUMULATING_TYPES.has(question.type)) {
         latestMaps.set(answer.questionId, answer.value);
       }
     }
@@ -513,6 +671,7 @@ export function buildAnamnesisPdf(
         onlyAnswered: false,
         mapImage: applicationMapImage,
         latestMaps,
+        images: answerImages,
       }),
       signatureBlock(client.name, view.version.responsibilityTerm),
       ...(includeHistory ? historySection(questions, followUps) : []),

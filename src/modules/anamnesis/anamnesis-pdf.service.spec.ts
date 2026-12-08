@@ -9,6 +9,7 @@ import { LocalFileStorage } from "../../common/storage/local-file-storage.servic
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { PeopleService } from "../people/people.service";
+import { AnamnesisImageStorage } from "./anamnesis-image-storage.service";
 import { AnamnesisPdfService } from "./anamnesis-pdf.service";
 import { AnamnesisService } from "./anamnesis.service";
 
@@ -53,6 +54,7 @@ describe("AnamnesisPdfService", () => {
   const peopleMock = { findDetail: vi.fn() };
   const auditMock = { record: vi.fn() };
   const storageMock = { read: vi.fn() };
+  const imageStorageMock = { read: vi.fn() };
   // PNG de 1x1 pixel (válido) e um JPEG mínimo só pela assinatura.
   const PNG = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -94,6 +96,7 @@ describe("AnamnesisPdfService", () => {
         { provide: PeopleService, useValue: peopleMock },
         { provide: AuditService, useValue: auditMock },
         { provide: LocalFileStorage, useValue: storageMock },
+        { provide: AnamnesisImageStorage, useValue: imageStorageMock },
       ],
     }).compile();
 
@@ -225,6 +228,50 @@ describe("AnamnesisPdfService", () => {
       const pdf = await generate();
 
       expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+      expect(hasImage(pdf)).toBe(true);
+    });
+
+    it("só lê miniaturas quando a ficha tem pergunta Imagem", async () => {
+      withLogo(null);
+      await generate();
+      expect(imageStorageMock.read).not.toHaveBeenCalled();
+    });
+
+    it("com fotos, lê as miniaturas da última resposta e as imprime", async () => {
+      withLogo(null);
+      const ID = "3f2b8c1e-1d2a-4b5c-9e8f-0a1b2c3d4e5f";
+      const GONE = "4f2b8c1e-1d2a-4b5c-9e8f-0a1b2c3d4e5f";
+      imageStorageMock.read.mockImplementation((id: string) =>
+        Promise.resolve(id === ID ? PNG : null),
+      );
+      anamnesisMock.getView.mockResolvedValue({
+        ...view,
+        version: {
+          ...view.version,
+          questions: [{ ...question, type: "IMAGE", detailLabel: null }],
+        },
+        entries: [
+          {
+            ...view.entries[0],
+            answers: [
+              {
+                questionId: "q1",
+                value: {
+                  images: [
+                    { id: ID, caption: "Frente", date: "2026-10-20" },
+                    { id: GONE, date: "2026-10-20" },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      });
+
+      const pdf = await generate();
+
+      expect(imageStorageMock.read).toHaveBeenCalledWith(ID, "thumb");
+      expect(imageStorageMock.read).toHaveBeenCalledWith(GONE, "thumb");
       expect(hasImage(pdf)).toBe(true);
     });
 

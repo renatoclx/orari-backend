@@ -19,7 +19,9 @@ import {
   formatPhone,
 } from "./anamnesis-pdf-format";
 import { buildAnamnesisPdf, PdfParty } from "./anamnesis-pdf-document";
-import { AnamnesisService } from "./anamnesis.service";
+import { AnamnesisImageStorage } from "./anamnesis-image-storage.service";
+import { AnamnesisService, AnamnesisView } from "./anamnesis.service";
+import type { ImageAnswer } from "./image-answer-rules";
 
 const AUDIT_ANAMNESIS = "ANAMNESIS";
 
@@ -104,6 +106,7 @@ export class AnamnesisPdfService {
     private readonly peopleService: PeopleService,
     private readonly auditService: AuditService,
     private readonly storage: LocalFileStorage,
+    private readonly imageStorage: AnamnesisImageStorage,
   ) {
     pdfmake.setFonts({
       Roboto: {
@@ -161,6 +164,7 @@ export class AnamnesisPdfService {
       )
         ? await loadApplicationMapImage()
         : null,
+      answerImages: await this.answerThumbs(view),
       client: this.clientParty(client, issuedAt, company.timezone),
     });
     const pdf = await pdfmake.createPdf(definition).getBuffer();
@@ -198,6 +202,45 @@ export class AnamnesisPdfService {
     }
 
     return `data:${IMAGE_MIME[extension]};base64,${content.toString("base64")}`;
+  }
+
+  /**
+   * Miniaturas das fotos citadas nas respostas (já sem as removidas), como
+   * data URL. Só lê arquivos quando a ficha tem pergunta do tipo Imagem; foto
+   * cujo arquivo sumiu fica de fora, sem impedir o PDF.
+   */
+  private async answerThumbs(
+    view: AnamnesisView,
+  ): Promise<Map<string, string>> {
+    const imageQuestions = new Set(
+      view.version.questions
+        .filter((question) => question.type === "IMAGE")
+        .map((question) => question.id),
+    );
+    const thumbs = new Map<string, string>();
+    if (imageQuestions.size === 0) return thumbs;
+
+    const ids = new Set(
+      view.entries.flatMap((entry) =>
+        entry.answers
+          .filter((answer) => imageQuestions.has(answer.questionId))
+          .flatMap((answer) => (answer.value as ImageAnswer).images)
+          .map((image) => image.id),
+      ),
+    );
+    await Promise.all(
+      [...ids].map(async (id) => {
+        const content = await this.imageStorage.read(id, "thumb");
+        const extension = content && detectImageExtension(content);
+        if (content && extension) {
+          thumbs.set(
+            id,
+            `data:${IMAGE_MIME[extension]};base64,${content.toString("base64")}`,
+          );
+        }
+      }),
+    );
+    return thumbs;
   }
 
   private clinicParty(company: CompanyForPdf): PdfParty {
