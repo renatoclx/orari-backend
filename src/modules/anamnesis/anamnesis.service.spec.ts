@@ -40,6 +40,7 @@ describe("AnamnesisService", () => {
       count: vi.fn(),
     },
     anamnesisEntry: { create: vi.fn(), findMany: vi.fn() },
+    anamnesisAnswer: { findFirst: vi.fn() },
     anamnesisTemplate: { findFirst: vi.fn() },
     people: { findFirst: vi.fn(), findMany: vi.fn(), count: vi.fn() },
   };
@@ -161,6 +162,48 @@ describe("AnamnesisService", () => {
   });
 
   describe("create", () => {
+    it("mapa de aplicação: recusa (400) ponto com data depois da consulta, sem gravar", async () => {
+      prismaMock.anamnesisTemplate.findFirst.mockResolvedValueOnce({
+        ...template,
+        versions: [
+          {
+            id: "version-2",
+            questions: [
+              {
+                ...questions[0],
+                id: "qm",
+                label: "Pontos",
+                type: "APPLICATION_MAP",
+                detailLabel: null,
+                isRequired: true,
+              },
+            ],
+          },
+        ],
+      });
+      const point = {
+        x: 1,
+        y: 1,
+        region: "A",
+        dose: 1,
+        unit: "U",
+        via: "IM",
+        color: "#EF4444",
+        date: "2026-10-21",
+      };
+
+      await expect(
+        service.create(
+          {
+            ...dto,
+            answers: [{ questionId: "qm", value: { points: [point] } }],
+          },
+          adminUser,
+        ),
+      ).rejects.toThrow("ponto 1: a data não pode ser depois da consulta");
+      expect(prismaMock.anamnesis.create).not.toHaveBeenCalled();
+    });
+
     it("grava a ficha presa à versão vigente, com respostas cifradas, autor e auditoria", async () => {
       await service.create(dto, adminUser, "10.0.0.1");
 
@@ -688,6 +731,83 @@ describe("AnamnesisService", () => {
           data: containing({ answers: { create: [] } }),
         }),
       );
+    });
+
+    describe("mapa de aplicação", () => {
+      const mapQuestion = {
+        ...questions[0],
+        id: "qm",
+        label: "Pontos",
+        type: "APPLICATION_MAP",
+        detailLabel: null,
+        isRequired: false,
+      };
+      const point = (region: string, date: string) => ({
+        x: 10,
+        y: 10,
+        region,
+        dose: 2,
+        unit: "U",
+        via: "IM",
+        color: "#EF4444",
+        date,
+      });
+      const before = point("Corrugador E", "2026-10-20");
+
+      beforeEach(() => {
+        prismaMock.anamnesis.findFirst
+          .mockReset()
+          .mockResolvedValueOnce({
+            ...fichaForEntry,
+            version: { version: 1, questions: [mapQuestion] },
+          })
+          .mockResolvedValue(storedView);
+        // Último registro que respondeu o mapa: o inicial, em 20/10.
+        prismaMock.anamnesisAnswer.findFirst.mockResolvedValue({
+          value: `enc(${JSON.stringify({ points: [before] })})`,
+          entry: { consultationDate: new Date("2026-10-20T00:00:00Z") },
+        });
+      });
+
+      const withMap = (points: unknown[]) => ({
+        evolution: "Retoque",
+        consultationDate: "2026-10-25",
+        answers: [{ questionId: "qm", value: { points } }],
+      });
+
+      it("acrescenta pontos mantendo os anteriores", async () => {
+        await service.addEntry(
+          "anamnesis-1",
+          withMap([before, point("Retoque", "2026-10-25")]),
+          adminUser,
+        );
+
+        expect(prismaMock.anamnesisAnswer.findFirst).toHaveBeenCalledWith({
+          where: { questionId: "qm", entry: { anamnesisId: "anamnesis-1" } },
+          orderBy: [
+            { entry: { consultationDate: "desc" } },
+            { entry: { createdAt: "desc" } },
+          ],
+          select: {
+            value: true,
+            entry: { select: { consultationDate: true } },
+          },
+        });
+        expect(prismaMock.anamnesisEntry.create).toHaveBeenCalled();
+      });
+
+      it("recusa (400) alterar um ponto anterior sem levar os valores ao histórico, sem gravar", async () => {
+        await expect(
+          service.addEntry(
+            "anamnesis-1",
+            withMap([point("Outro", "2026-10-25")]),
+            adminUser,
+          ),
+        ).rejects.toThrow(
+          "ponto 1: o histórico de aplicações não pode ser alterado",
+        );
+        expect(prismaMock.anamnesisEntry.create).not.toHaveBeenCalled();
+      });
     });
 
     it("ficha de outra empresa é 404", async () => {

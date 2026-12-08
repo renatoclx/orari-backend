@@ -2,7 +2,6 @@ import { BadRequestException } from "@nestjs/common";
 import { describe, expect, it } from "vitest";
 import {
   AnswerableQuestion,
-  parseIsoDate,
   resolveAnswers,
   validateAnswerValue,
 } from "./anamnesis-answer-rules";
@@ -28,26 +27,6 @@ const messageOf = (run: () => unknown) => {
   }
   return undefined;
 };
-
-describe("parseIsoDate", () => {
-  it("aceita datas que existem, inclusive 29/02 de ano bissexto", () => {
-    expect(parseIsoDate("2026-10-27")?.toISOString()).toBe(
-      "2026-10-27T00:00:00.000Z",
-    );
-    expect(parseIsoDate("2028-02-29")).not.toBeNull();
-  });
-
-  it.each([
-    "2026-02-30",
-    "2027-02-29",
-    "2026-13-01",
-    "27/10/2026",
-    "2026-1-1",
-    "",
-  ])("recusa %j", (value) => {
-    expect(parseIsoDate(value)).toBeNull();
-  });
-});
 
 describe("validateAnswerValue", () => {
   const choices = ["Corrida", "Natação"];
@@ -181,5 +160,177 @@ describe("resolveAnswers", () => {
         }),
       ),
     ).toContain("de 0 a 10");
+  });
+});
+
+describe("validateAnswerValue: mapa de aplicação", () => {
+  const map = (overrides: Partial<AnswerableQuestion> = {}) =>
+    question({ type: "APPLICATION_MAP", label: "Pontos", ...overrides });
+  const point = {
+    x: 41.256,
+    y: 33.8,
+    region: " Corrugador E ",
+    dose: 6,
+    unit: "U",
+    via: "IM",
+    color: "#EF4444",
+    date: "2026-12-08",
+  };
+
+  it("aceita os pontos, arredonda a posição e limpa a região", () => {
+    expect(validateAnswerValue(map(), { points: [point] })).toEqual({
+      points: [{ ...point, x: 41.26, region: "Corrugador E" }],
+    });
+  });
+
+  it.each([
+    ["sem pontos", { points: [] }, "informe ao menos um ponto"],
+    ["lista solta", [point], 'informe { "points": [...] }'],
+    [
+      "chave extra no objeto",
+      { points: [point], figure: "x" },
+      'informe { "points": [...] }',
+    ],
+    ["chave extra no ponto", { points: [{ ...point, note: "a" }] }, "ponto 1"],
+    [
+      "x fora de 0 a 100",
+      { points: [{ ...point, x: 100.01 }] },
+      "ponto 1: posição inválida",
+    ],
+    [
+      "y não numérico",
+      { points: [{ ...point, y: Number.NaN }] },
+      "ponto 1: posição inválida",
+    ],
+    [
+      "região vazia",
+      { points: [{ ...point, region: "   " }] },
+      "ponto 1: informe a região",
+    ],
+    [
+      "região longa",
+      { points: [{ ...point, region: "a".repeat(101) }] },
+      "ponto 1: a região aceita até 100 caracteres",
+    ],
+    [
+      "dose zero",
+      { points: [{ ...point, dose: 0 }] },
+      "ponto 1: informe a dose",
+    ],
+    [
+      "dose acima do limite",
+      { points: [{ ...point, dose: 10000 }] },
+      "ponto 1: informe a dose",
+    ],
+    [
+      "dose com 3 casas",
+      { points: [{ ...point, dose: 1.555 }] },
+      "ponto 1: informe a dose",
+    ],
+    [
+      "unidade inválida",
+      { points: [{ ...point, unit: "mg" }] },
+      "ponto 1: unidade",
+    ],
+    ["via inválida", { points: [{ ...point, via: "IV" }] }, "ponto 1: via"],
+    [
+      "cor fora da paleta",
+      { points: [{ ...point, color: "#000000" }] },
+      "ponto 1: cor",
+    ],
+    [
+      "sem data",
+      { points: [{ ...point, date: undefined }] },
+      "ponto 1: data inválida",
+    ],
+    [
+      "data inexistente",
+      { points: [{ ...point, date: "2026-02-30" }] },
+      "ponto 1: data inválida",
+    ],
+  ])("recusa %s", (_, value, reason) => {
+    expect(messageOf(() => validateAnswerValue(map(), value))).toContain(
+      reason,
+    );
+  });
+
+  it("cita o número do ponto com problema", () => {
+    expect(
+      messageOf(() =>
+        validateAnswerValue(map(), {
+          points: [point, { ...point, via: "IV" }],
+        }),
+      ),
+    ).toContain('Resposta da pergunta "Pontos": ponto 2: via');
+  });
+
+  it("recusa mais de 100 pontos", () => {
+    const points = Array.from({ length: 101 }, () => point);
+    expect(messageOf(() => validateAnswerValue(map(), { points }))).toContain(
+      "até 100 pontos",
+    );
+  });
+
+  it("aceita o histórico do ponto (aplicações anteriores, em ordem de data)", () => {
+    const history = [
+      { date: "2026-11-20", dose: 4, unit: "U", via: "ID" },
+      { date: "2026-12-01", dose: 5, unit: "U", via: "IM" },
+    ];
+    const result = validateAnswerValue(map(), {
+      points: [{ ...point, history }],
+    }) as { points: { history?: unknown }[] };
+    expect(result.points[0].history).toEqual(history);
+  });
+
+  it("histórico vazio não é guardado", () => {
+    const result = validateAnswerValue(map(), {
+      points: [{ ...point, history: [] }],
+    }) as { points: object[] };
+    expect(result.points[0]).not.toHaveProperty("history");
+  });
+
+  it.each([
+    ["não é lista", { date: "2026-12-01", dose: 4, unit: "U", via: "ID" }],
+    ["dose inválida", [{ date: "2026-12-01", dose: 0, unit: "U", via: "ID" }]],
+    [
+      "campo a mais",
+      [{ date: "2026-12-01", dose: 4, unit: "U", via: "ID", region: "x" }],
+    ],
+    ["data inválida", [{ date: "2026-02-31", dose: 4, unit: "U", via: "ID" }]],
+  ])("recusa histórico inválido (%s)", (_, history) => {
+    expect(
+      messageOf(() =>
+        validateAnswerValue(map(), { points: [{ ...point, history }] }),
+      ),
+    ).toContain("ponto 1: histórico inválido");
+  });
+
+  it("recusa histórico fora da ordem de data ou depois da aplicação atual", () => {
+    const item = (date: string) => ({ date, dose: 4, unit: "U", via: "ID" });
+    const message = "ponto 1: o histórico deve seguir a ordem das datas";
+    expect(
+      messageOf(() =>
+        validateAnswerValue(map(), {
+          points: [
+            { ...point, history: [item("2026-12-01"), item("2026-11-01")] },
+          ],
+        }),
+      ),
+    ).toContain(message);
+    expect(
+      messageOf(() =>
+        validateAnswerValue(map(), {
+          points: [{ ...point, history: [item("2026-12-09")] }],
+        }),
+      ),
+    ).toContain(message);
+  });
+
+  it("aceita a cor em minúsculas e guarda em maiúsculas; aceita dose com 2 casas", () => {
+    const result = validateAnswerValue(map(), {
+      points: [{ ...point, color: "#ef4444", dose: 1.25, unit: "ml" }],
+    }) as { points: { color: string; dose: number }[] };
+    expect(result.points[0].color).toBe("#EF4444");
+    expect(result.points[0].dose).toBe(1.25);
   });
 });

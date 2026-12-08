@@ -90,6 +90,7 @@ const input = {
   issuedAt: new Date("2026-10-27T15:00:00Z"),
   timeZone: "America/Sao_Paulo",
   includeHistory: true,
+  applicationMapImage: "data:image/jpeg;base64,AAAA",
 };
 
 // A definição é um objeto aninhado: o texto todo pode ser conferido pelo JSON.
@@ -228,5 +229,212 @@ describe("buildAnamnesisPdf", () => {
       "Emitido em 27/10/2026 12:00 · Versão 2",
     );
     expect(textOf(footerContent)).toContain("Página 2 de 5");
+  });
+});
+
+describe("buildAnamnesisPdf: mapa de aplicação", () => {
+  const mapQuestion = {
+    id: "qm",
+    position: 1,
+    label: "Pontos de aplicação",
+    helpText: null,
+    type: "APPLICATION_MAP",
+    isRequired: true,
+    options: [],
+    detailLabel: null,
+  };
+  const points = [
+    {
+      x: 50,
+      y: 25,
+      region: "Corrugador E",
+      dose: 6,
+      unit: "U",
+      via: "IM",
+      color: "#EF4444",
+      date: "2026-10-20",
+    },
+    {
+      x: 10,
+      y: 80,
+      region: "Mentoniano",
+      dose: 1.5,
+      unit: "ml",
+      via: "SC",
+      color: "#2563EB",
+      date: "2026-10-20",
+    },
+  ];
+  const mapInput = {
+    ...input,
+    includeHistory: false,
+    view: {
+      ...view,
+      version: { ...view.version, questions: [mapQuestion] },
+      entries: [
+        {
+          ...view.entries[0],
+          answers: [{ questionId: "qm", value: { points } }],
+        },
+      ],
+    } as unknown as AnamnesisView,
+  };
+  const block = () =>
+    (
+      buildAnamnesisPdf(mapInput).content as {
+        unbreakable?: boolean;
+        stack?: { text?: string }[];
+      }[]
+    ).find((item) => item.stack?.[0]?.text === "Pontos de aplicação");
+
+  it("a resposta é a imagem com os pontos por cima e a tabela, num bloco que não se divide", () => {
+    const answer = block();
+    expect(answer?.unbreakable).toBe(true);
+    const text = JSON.stringify(answer);
+    expect(text).toContain('"image":"data:image/jpeg;base64,AAAA","width":200');
+    // Altura da imagem na página: 200 * 553 / 428 = 258,41 pt.
+    expect(text).toContain('"relativePosition":{"x":0,"y":-258.41}');
+    // Os círculos na posição em % da imagem e na cor de cada ponto.
+    expect(text).toContain('"type":"ellipse","x":100,"y":64.6');
+    expect(text).toContain('"color":"#EF4444"');
+    expect(text).toContain('"type":"ellipse","x":20,"y":206.73');
+    expect(text).toContain('"color":"#2563EB"');
+  });
+
+  it("a tabela traz região, dose com unidade e via, e o total por unidade", () => {
+    const text = JSON.stringify(block());
+    expect(text).toContain('"Corrugador E"');
+    expect(text).toContain('"6 U"');
+    expect(text).toContain('"1,5 ml"');
+    expect(text).toContain('"SC"');
+    expect(text).toContain('"6 U · 1,5 ml"');
+  });
+
+  it("os grupos seguem a ordem das datas, mesmo com pontos marcados fora de ordem", () => {
+    const outOfOrder = {
+      ...mapInput,
+      view: {
+        ...mapInput.view,
+        entries: [
+          {
+            ...mapInput.view.entries[0],
+            answers: [
+              {
+                questionId: "qm",
+                value: {
+                  points: [
+                    { ...points[0], date: "2026-10-20" },
+                    { ...points[1], date: "2026-10-05" },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      } as unknown as AnamnesisView,
+    };
+    const text = JSON.stringify(
+      (
+        buildAnamnesisPdf(outOfOrder).content as {
+          stack?: { text?: string }[];
+        }[]
+      ).find((item) => item.stack?.[0]?.text === "Pontos de aplicação"),
+    );
+    expect(text.indexOf("05/10/2026")).toBeLessThan(text.indexOf("20/10/2026"));
+  });
+
+  it("a tabela é agrupada pela data da aplicação, sem subtotal (o total fica só no fim)", () => {
+    const text = JSON.stringify(block());
+    expect(text).toContain('{"text":"20/10/2026","bold":true,"colSpan":3}');
+    // "6 U · 1,5 ml" só uma vez: na Dose total.
+    expect(text.split('"6 U · 1,5 ml"')).toHaveLength(2);
+  });
+
+  it("embaixo da região, as aplicações anteriores do ponto, da mais recente para a mais antiga", () => {
+    const withHistory = {
+      ...mapInput,
+      view: {
+        ...mapInput.view,
+        entries: [
+          {
+            ...mapInput.view.entries[0],
+            answers: [
+              {
+                questionId: "qm",
+                value: {
+                  points: [
+                    {
+                      ...points[0],
+                      history: [
+                        { date: "2026-08-01", dose: 4, unit: "U", via: "ID" },
+                        {
+                          date: "2026-09-10",
+                          dose: 1.5,
+                          unit: "ml",
+                          via: "SC",
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      } as unknown as AnamnesisView,
+    };
+    const text = JSON.stringify(
+      (
+        buildAnamnesisPdf(withHistory).content as {
+          stack?: { text?: string }[];
+        }[]
+      ).find((item) => item.stack?.[0]?.text === "Pontos de aplicação"),
+    );
+    expect(text).toContain(
+      "Antes: 10/09/2026 · 1,5 ml · SC; 01/08/2026 · 4 U · ID",
+    );
+  });
+
+  it("o mapa da ficha traz todos os pontos (também os de acompanhamentos); o histórico não mostra o mapa", () => {
+    const retouch = {
+      ...points[0],
+      x: 70,
+      region: "Retoque corrugador",
+      dose: 2,
+      date: "2026-10-25",
+    };
+    const definition = buildAnamnesisPdf({
+      ...mapInput,
+      includeHistory: true,
+      view: {
+        ...mapInput.view,
+        entries: [
+          mapInput.view.entries[0],
+          {
+            ...view.entries[1],
+            answers: [
+              { questionId: "qm", value: { points: [...points, retouch] } },
+            ],
+          },
+        ],
+      } as unknown as AnamnesisView,
+    });
+    const text = JSON.stringify(definition.content);
+    const cut = text.indexOf("Acompanhamento do profissional");
+    const ficha = text.slice(0, cut);
+    const history = text.slice(cut);
+
+    // Na ficha: o ponto do retoque no rosto e na lista, no grupo da data dele.
+    expect(ficha).toContain('"type":"ellipse","x":140');
+    expect(ficha).toContain('"Retoque corrugador"');
+    expect(ficha).toContain('{"text":"25/10/2026","bold":true,"colSpan":3}');
+    expect(ficha).toContain('"8 U · 1,5 ml"');
+    // No histórico: só a evolução; o mapa não aparece (nem o resumo, nem o
+    // título "Respostas atualizadas" quando só o mapa mudou).
+    expect(history).toContain(JSON.stringify(view.entries[1].evolution));
+    expect(history).not.toContain("Pontos de aplicação");
+    expect(history).not.toContain("ponto adicionado");
+    expect(history).not.toContain("Respostas atualizadas");
+    expect(history).not.toContain('"Retoque corrugador"');
   });
 });

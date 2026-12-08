@@ -875,6 +875,9 @@ enum AnamnesisQuestionType {
   NUMBER
   DATE
   SCALE
+  // Mapa de aplicação: pontos marcados numa imagem fixa do rosto (região,
+  // dose, unidade, via e cor). Ver docs/business-rules/anamnese.md.
+  APPLICATION_MAP
 }
 
 // Modelo de ficha de anamnese da empresa. Não é excluído: é inativado (isActive).

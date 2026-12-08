@@ -1,5 +1,10 @@
 import { BadRequestException } from "@nestjs/common";
 import { AnamnesisQuestionType } from "../../../generated/prisma/enums";
+import { isPlainObject, parseIsoDate } from "./anamnesis-parse";
+import {
+  ApplicationMapAnswer,
+  validateApplicationMap,
+} from "./application-map-rules";
 import { AnamnesisAnswerDto } from "./dto/anamnesis-answer.dto";
 
 // Limite do texto de uma resposta (ver docs/business-rules/anamnese.md, "Anamnese").
@@ -22,32 +27,13 @@ export interface YesNoAnswer {
 }
 
 // Forma em que cada tipo de resposta é guardado (em JSON, criptografado).
-export type AnswerValue = string | number | string[] | YesNoAnswer;
+export type AnswerValue =
+  string | number | string[] | YesNoAnswer | ApplicationMapAnswer;
 
 export interface ResolvedAnswer {
   questionId: string;
   value: AnswerValue;
 }
-
-/**
- * Data no formato AAAA-MM-DD, aceitando só datas que existem (31/02 não passa).
- * Devolve a data à meia-noite UTC, como as colunas `date` são lidas e gravadas.
- */
-export function parseIsoDate(value: string): Date | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return null;
-  }
-  const date = new Date(`${value}T00:00:00.000Z`);
-
-  // Datas inexistentes são "corrigidas" pelo JS (31/02 vira março); a volta ao texto denuncia.
-  return Number.isNaN(date.getTime()) ||
-    date.toISOString().slice(0, 10) !== value
-    ? null
-    : date;
-}
-
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * Valida uma resposta pelo tipo da pergunta e devolve o valor na forma em que é
@@ -115,6 +101,9 @@ export function validateAnswerValue(
         return fail(`informe um número inteiro de 0 a ${SCALE_MAX}`);
       }
       return value;
+
+    case AnamnesisQuestionType.APPLICATION_MAP:
+      return validateApplicationMap(value, fail);
   }
 }
 
