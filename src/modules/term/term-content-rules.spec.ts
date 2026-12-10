@@ -79,6 +79,31 @@ describe("validateTermBody", () => {
     ).toThrow("O texto do termo está em um formato inválido");
   });
 
+  it("aceita attrs vazio em parágrafo e listItem", () => {
+    const body = doc(
+      { type: "paragraph", attrs: {}, content: [text("a")] },
+      {
+        type: "bulletList",
+        content: [
+          { type: "listItem", attrs: {}, content: [paragraph(text("b"))] },
+        ],
+      },
+    );
+    expect(validateTermBody(body)).toBe(body);
+  });
+
+  it("recusa attrs com chave não prevista", () => {
+    expect(() =>
+      validateTermBody(
+        doc({
+          type: "paragraph",
+          attrs: { textAlign: "left" },
+          content: [text("a")],
+        }),
+      ),
+    ).toThrow("O texto do termo está em um formato inválido");
+  });
+
   it("recusa texto só com parágrafos vazios", () => {
     expect(() =>
       validateTermBody(doc(paragraph(), paragraph(text("  ")))),

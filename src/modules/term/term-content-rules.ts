@@ -99,7 +99,9 @@ function validateAttrs(node: Record<string, unknown>): void {
       return;
     }
     default:
-      if (attrs !== undefined) throw invalid();
+      // O editor pode emitir `attrs: {}`; qualquer chave é recusada.
+      if (attrs === undefined) return;
+      if (!isObject(attrs) || Object.keys(attrs).length > 0) throw invalid();
   }
 }
 
