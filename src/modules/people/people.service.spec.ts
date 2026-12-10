@@ -101,6 +101,23 @@ describe("PeopleService", () => {
       });
     });
 
+    it("deve repassar o registro profissional ao Prisma", async () => {
+      prismaMock.people.create.mockResolvedValue(people);
+
+      await peopleService.create(
+        { ...dto, professionalRegistration: "Coren 228.054" },
+        COMPANY_ID,
+      );
+
+      expect(prismaMock.people.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            professionalRegistration: "Coren 228.054",
+          }),
+        }),
+      );
+    });
+
     it("deve lançar ConflictException para documento repetido na empresa", async () => {
       prismaMock.people.create.mockRejectedValueOnce(
         new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
@@ -642,6 +659,22 @@ describe("PeopleService", () => {
           normalizedName: "maria conceicao",
           updatedAt: anyDate,
         },
+        omit: { normalizedName: true },
+      });
+    });
+
+    it("deve limpar o registro profissional quando recebe null", async () => {
+      prismaMock.people.findFirst.mockResolvedValue(people);
+
+      await peopleService.update(
+        "1",
+        { professionalRegistration: null },
+        COMPANY_ID,
+      );
+
+      expect(prismaMock.people.update).toHaveBeenCalledWith({
+        where: { id: "1" },
+        data: { professionalRegistration: null, updatedAt: anyDate },
         omit: { normalizedName: true },
       });
     });

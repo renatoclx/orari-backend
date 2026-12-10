@@ -181,4 +181,25 @@ describe("CreatePeopleDto", () => {
       }),
     ).resolves.toEqual(["companyId"]);
   });
+
+  // Registro profissional (conselho e número): opcional, até 60 caracteres.
+  it("deve aceitar o registro profissional", async () => {
+    await expect(
+      errorsFor({ ...payload, professionalRegistration: "Coren 228.054" }),
+    ).resolves.toEqual([]);
+  });
+
+  it("deve recusar registro profissional com mais de 60 caracteres", async () => {
+    await expect(
+      errorsFor({ ...payload, professionalRegistration: "x".repeat(61) }),
+    ).resolves.toEqual(["professionalRegistration"]);
+  });
+
+  it("deve aceitar null na atualização para limpar o registro", async () => {
+    const errors = await validate(
+      plainToInstance(UpdatePeopleDto, { professionalRegistration: null }),
+      { whitelist: true, forbidNonWhitelisted: true },
+    );
+    expect(errors).toEqual([]);
+  });
 });

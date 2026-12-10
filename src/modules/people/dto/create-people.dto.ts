@@ -56,6 +56,16 @@ export class CreatePeopleDto {
   @IsNotEmpty()
   profession?: string;
 
+  /**
+   * Conselho e número (ex.: Coren 228.054). Opcional; `null` na atualização
+   * limpa (@IsOptional aceita null, como em `profession`).
+   */
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(60)
+  professionalRegistration?: string | null;
+
   @IsEnum(PeopleType)
   type!: PeopleType;
 
