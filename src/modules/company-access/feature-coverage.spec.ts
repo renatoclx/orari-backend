@@ -10,6 +10,7 @@ import { AnamnesisController } from "../anamnesis/anamnesis.controller";
 import { AnamnesisTemplateController } from "../anamnesis/anamnesis-template.controller";
 import { AppointmentController } from "../appointment/appointment.controller";
 import { AuditController } from "../audit/audit.controller";
+import { TermTemplateController } from "../term/term-template.controller";
 import { AutoMessageController } from "../auto-message/auto-message.controller";
 import { MessageCampaignController } from "../message-campaign/message-campaign.controller";
 import { ClientPortfolioController } from "../client-portfolio/client-portfolio.controller";
@@ -106,6 +107,7 @@ const CONTROLLERS: Controller[] = [
   AddressController,
   AnamnesisController,
   AnamnesisTemplateController,
+  TermTemplateController,
   AppointmentController,
   AuditController,
   AutoMessageController,

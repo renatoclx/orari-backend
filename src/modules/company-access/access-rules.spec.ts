@@ -93,6 +93,8 @@ describe("defaultFeatureAccessRows", () => {
     const rows = defaultFeatureAccessRows();
     expect(rows.map((r) => r.feature)).not.toContain("class-groups");
     expect(rows.map((r) => r.feature)).not.toContain("anamnesis");
+    // Modelos de termo: só no plano Clinical, liberados pelo SUPER_ADMIN.
+    expect(rows.map((r) => r.feature)).not.toContain("term-templates");
     const asInput = rows.map((r) => ({
       feature: r.feature,
       view: r.canView,

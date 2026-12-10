@@ -189,6 +189,8 @@ const DEFAULT_OFF: readonly string[] = [
   "anamnesis-templates",
   "anamnesis-audit",
   "class-groups",
+  // Modelos de termo: só no Clinical, liberados pelo SUPER_ADMIN.
+  "term-templates",
   // O SUPER_ADMIN libera o portal e as mensagens a quem contratar.
   "client-portal",
   "messages",

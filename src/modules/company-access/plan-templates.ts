@@ -31,12 +31,13 @@ const ESSENTIAL_KEYS = [
   "client-portfolio",
   "dashboard",
 ];
-// Plus: tudo, menos anamnese e turmas (só no Clinical).
+// Plus: tudo, menos anamnese, turmas e modelos de termo (só no Clinical).
 const CLINICAL_ONLY_KEYS = [
   "anamnesis",
   "anamnesis-templates",
   "anamnesis-audit",
   "class-groups",
+  "term-templates",
 ];
 // No Essencial, Contas a receber é só para ver (o Dashboard e o Financeiro
 // precisam ler os pagamentos; a gestão das contas é do Plus em diante).

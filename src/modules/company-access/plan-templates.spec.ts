@@ -51,4 +51,21 @@ describe("planFeatureAccessRows", () => {
       FEATURE_CATALOG.length,
     );
   });
+
+  it("modelos de termo: só no Clinical (com as quatro ações)", () => {
+    const clinical = planFeatureAccessRows("CLINICAL").find(
+      (row) => row.feature === "term-templates",
+    );
+    expect(clinical).toEqual({
+      feature: "term-templates",
+      canView: true,
+      canEdit: true,
+      canCreate: true,
+      canRemove: true,
+    });
+    for (const plan of ["PLUS", "ESSENTIAL"] as const) {
+      const keys = planFeatureAccessRows(plan).map((row) => row.feature);
+      expect(keys).not.toContain("term-templates");
+    }
+  });
 });
