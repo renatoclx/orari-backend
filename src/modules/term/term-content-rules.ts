@@ -2,9 +2,13 @@ import { BadRequestException } from "@nestjs/common";
 import { normalizeForSearch } from "../../common/text/normalize-for-search";
 import { TERM_VARIABLE_KEYS } from "./term-variables";
 
-/** Limites do texto: tamanho do JSON e níveis de aninhamento (doc = nível 1). */
+/**
+ * Limites do texto: tamanho do JSON e níveis de aninhamento (doc = nível 1).
+ * Cada nível de lista soma 2 (lista + item): 16 dá folga para listas em três
+ * níveis; o limite de tamanho do JSON já contém abuso.
+ */
 const MAX_JSON_LENGTH = 100_000;
-const MAX_DEPTH = 8;
+const MAX_DEPTH = 16;
 /** Mesma regra da chave de campo do modelo. */
 const FIELD_KEY_PATTERN = /^[a-z0-9_-]{1,40}$/;
 const ORDERED_LIST_TYPES = ["1", "a", "A", "i", "I"];

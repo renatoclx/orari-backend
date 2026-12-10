@@ -254,6 +254,19 @@ describe("TermTemplateService", () => {
       );
     });
 
+    it("com descrição nula, repassa null ao banco para limpá-la", async () => {
+      await service.update(
+        "template-1",
+        { description: null } as never,
+        adminUser,
+      );
+
+      const args = prismaMock.termTemplate.update.mock.calls[0][0] as {
+        data: Record<string, unknown>;
+      };
+      expect(args.data.description).toBeNull();
+    });
+
     it("só com nome e isActive não cria versão e mantém a busca em sincronia", async () => {
       prismaMock.termTemplate.findFirst
         .mockResolvedValueOnce(stored)

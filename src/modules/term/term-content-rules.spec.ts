@@ -122,9 +122,45 @@ describe("validateTermBody", () => {
     ).toThrow("O texto do termo é grande demais");
   });
 
-  it("recusa listas aninhadas além da profundidade 8", () => {
-    expect(() => validateTermBody(nested(1))).not.toThrow();
-    expect(() => validateTermBody(nested(4))).toThrow(
+  it("aceita listas aninhadas em três níveis", () => {
+    const item = (...content: unknown[]) => ({ type: "listItem", content });
+    const list = (...items: unknown[]) => ({
+      type: "orderedList",
+      content: items,
+    });
+    const body = doc(
+      list(
+        item(
+          paragraph(text("a")),
+          list(item(paragraph(text("b")), list(item(paragraph(text("c")))))),
+        ),
+      ),
+    );
+    expect(() => validateTermBody(body)).not.toThrow();
+  });
+
+  it("recusa listas aninhadas além da profundidade 16", () => {
+    // Cada nível de lista soma 2 (lista + item); doc e parágrafo+texto somam 3.
+    expect(() => validateTermBody(nested(6))).not.toThrow();
+    expect(() => validateTermBody(nested(7))).toThrow(
+      "O texto do termo está em um formato inválido",
+    );
+  });
+
+  it("recusa título dentro de item de lista (contrato com o editor)", () => {
+    const body = doc({
+      type: "bulletList",
+      content: [
+        {
+          type: "listItem",
+          content: [
+            paragraph(text("a")),
+            { type: "heading", attrs: { level: 2 }, content: [text("b")] },
+          ],
+        },
+      ],
+    });
+    expect(() => validateTermBody(body)).toThrow(
       "O texto do termo está em um formato inválido",
     );
   });
