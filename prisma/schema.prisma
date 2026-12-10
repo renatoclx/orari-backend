@@ -47,6 +47,7 @@ model User {
   messageCampaigns          MessageCampaign[]
   agendaBlocks              AgendaBlock[]
   anamnesisTemplateVersions AnamnesisTemplateVersion[]
+  termTemplateVersions      TermTemplateVersion[]
   anamnesisEntries          AnamnesisEntry[]
   anamnesisImagesUploaded   AnamnesisImage[]             @relation("AnamnesisImageUploadedBy")
   anamnesisImagesRemoved    AnamnesisImage[]             @relation("AnamnesisImageRemovedBy")
@@ -204,6 +205,7 @@ model Company {
   userNotifications     UserNotification[]
   auditLogs             AuditLog[]
   anamnesisTemplates    AnamnesisTemplate[]
+  termTemplates         TermTemplate[]
   anamneses             Anamnesis[]
   anamnesisImages       AnamnesisImage[]
   appointments          Appointment[]
@@ -825,6 +827,8 @@ enum AuditAction {
   USER_RESTORED
   ANAMNESIS_TEMPLATE_CREATED
   ANAMNESIS_TEMPLATE_UPDATED
+  TERM_TEMPLATE_CREATED
+  TERM_TEMPLATE_UPDATED
   ANAMNESIS_VIEWED
   ANAMNESIS_LISTED
   ANAMNESIS_ENTRY_CREATED
@@ -1926,4 +1930,49 @@ model CashOpeningBalance {
   updatedBy User    @relation(fields: [updatedById], references: [id])
 
   @@map("cash_opening_balances")
+}
+
+// Modelo de termo da empresa. Não é excluído: é inativado (isActive).
+model TermTemplate {
+  id             String    @id @default(uuid())
+  companyId      String
+  name           String
+  // Nome sem acentos e em minúsculas, mantido pela aplicação (ver normalizeForSearch):
+  // sustenta a busca e a unicidade do nome sem diferenciar maiúsculas nem acentos.
+  normalizedName String
+  description    String?
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime?
+
+  company  Company               @relation(fields: [companyId], references: [id])
+  versions TermTemplateVersion[]
+
+  @@unique([companyId, normalizedName])
+  @@index([normalizedName(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@map("term_templates")
+}
+
+// Conteúdo do modelo em um momento. Imutável: mudar título, texto, campos ou
+// itens de marcar cria a versão seguinte, para o que foi assinado não mudar.
+model TermTemplateVersion {
+  id          String   @id @default(uuid())
+  templateId  String
+  version     Int
+  title       String
+  subtitle    String?
+  // Texto do editor (JSON do TipTap), já validado pela aplicação.
+  body        Json
+  // [{ key, label, type: TEXT | DATE, required }] e [{ key, label }].
+  fields      Json
+  checkItems  Json
+  createdById String
+  createdAt   DateTime @default(now())
+
+  template  TermTemplate @relation(fields: [templateId], references: [id])
+  createdBy User         @relation(fields: [createdById], references: [id])
+
+  // Também barra duas edições simultâneas que gerariam o mesmo número de versão.
+  @@unique([templateId, version])
+  @@map("term_template_versions")
 }

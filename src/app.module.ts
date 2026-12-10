@@ -5,6 +5,7 @@ import { validateEnv } from "./config/env.validation";
 import { AppService } from "./app.service";
 import { AddressModule } from "./modules/address/address.module";
 import { AnamnesisModule } from "./modules/anamnesis/anamnesis.module";
+import { TermModule } from "./modules/term/term.module";
 import { AppointmentModule } from "./modules/appointment/appointment.module";
 import { AuditModule } from "./modules/audit/audit.module";
 import { AuthModule } from "./modules/auth/auth.module";
@@ -60,6 +61,7 @@ import { MailModule } from "./modules/mail/mail.module";
     PrismaModule,
     AuditModule,
     AnamnesisModule,
+    TermModule,
     AuthModule,
     StateModule,
     CityModule,

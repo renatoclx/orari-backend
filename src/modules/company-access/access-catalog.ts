@@ -31,6 +31,7 @@ export const FEATURE_KEYS = [
   "anamnesis",
   "anamnesis-templates",
   "anamnesis-audit",
+  "term-templates",
   "class-groups",
   "settings",
   "client-portal",
@@ -116,6 +117,7 @@ export const FEATURE_CATALOG: readonly FeatureDefinition[] = [
   { key: "anamnesis", actions: ALL, requiresView: BASE_REGISTRIES },
   { key: "anamnesis-templates", actions: ALL },
   { key: "anamnesis-audit", actions: ["view"] },
+  { key: "term-templates", actions: ALL },
   { key: "class-groups", actions: ALL, requiresView: BASE_REGISTRIES },
   { key: "settings", actions: ["view", "edit"] },
   // Portal do cliente: Visualiza = portal disponível à clínica; Edita = mudar as regras dele.
