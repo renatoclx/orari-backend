@@ -246,6 +246,14 @@ export class TermTemplateService {
   private validateContent(content: TermContent): void {
     const doc = validateTermBody(content.body);
     validateTermFields(content.fields, collectPlaceholders(doc).fields);
+
+    // A escolha do cliente é gravada por chave: repetida, corromperia as respostas.
+    const keys = new Set(content.checkItems.map((item) => item.key));
+    if (keys.size !== content.checkItems.length) {
+      throw new BadRequestException(
+        "O texto do termo está em um formato inválido",
+      );
+    }
   }
 
   private incompleteContent() {

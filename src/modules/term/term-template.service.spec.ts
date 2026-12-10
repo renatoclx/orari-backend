@@ -148,6 +148,24 @@ describe("TermTemplateService", () => {
       expect(prismaMock.termTemplate.create).not.toHaveBeenCalled();
     });
 
+    it("recusa chaves repetidas nos itens de marcar (400) sem gravar", async () => {
+      await expect(
+        service.create(
+          {
+            ...dto,
+            checkItems: [
+              { key: "aceite", label: "Li" },
+              { key: "aceite", label: "Concordo" },
+            ],
+          },
+          adminUser,
+        ),
+      ).rejects.toThrow(
+        new BadRequestException("O texto do termo está em um formato inválido"),
+      );
+      expect(prismaMock.termTemplate.create).not.toHaveBeenCalled();
+    });
+
     it("converte nome duplicado em 409", async () => {
       prismaMock.termTemplate.create.mockRejectedValue(
         new Prisma.PrismaClientKnownRequestError("duplicado", {
