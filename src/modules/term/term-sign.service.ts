@@ -21,15 +21,15 @@ import type { JobQueue } from "../../common/jobs/job-queue";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AnamnesisCryptoService } from "../anamnesis/anamnesis-crypto.service";
 import { AuditService } from "../audit/audit.service";
-import { SignInPersonDto } from "./dto/sign-in-person.dto";
+import { SignInPersonDto, VerifyIdentityDto } from "./dto/sign-in-person.dto";
 import { readFrozenContent } from "./term-frozen-content";
 import type { TermSignatureStyleValue } from "./dto/term-signature-style";
 import { validateSignatureImage } from "./term-signature-image";
 import { afterSignature } from "./term-status";
 
 const NOT_FOUND = "Termo não encontrado";
-const MISMATCH = "Dados não conferem";
-const LOCKED = "Muitas tentativas. Tente de novo em 15 minutos";
+const LOCKED =
+  "Muitas tentativas erradas. Aguarde 15 minutos para tentar de novo.";
 const MAX_ATTEMPTS = 3;
 const LOCK_MS = 15 * 60 * 1000;
 
@@ -114,8 +114,22 @@ export class TermSignService {
   }
 
   /**
+   * Passo "Confirme seus dados" da assinatura presencial: confere CPF e
+   * nascimento sem assinar. Usa o mesmo contador e a mesma trava da assinatura.
+   */
+  async verifyIdentity(
+    documentId: string,
+    dto: VerifyIdentityDto,
+    user: AuthenticatedUser,
+  ): Promise<{ ok: true }> {
+    await this.checkIdentity(documentId, dto, user);
+    return { ok: true };
+  }
+
+  /**
    * Assinatura do cliente no aparelho da empresa. Confere CPF e nascimento com
-   * os dados congelados no envio; 3 erros seguidos bloqueiam por 15 minutos.
+   * os dados congelados no envio (mesma conferência do passo anterior, que
+   * pode ter sido burlado); 3 erros seguidos bloqueiam por 15 minutos.
    * Devolve a nova situação do termo.
    */
   async signInPerson(
@@ -125,42 +139,11 @@ export class TermSignService {
     ip?: string,
     userAgent?: string,
   ): Promise<TermStatus> {
-    const document = await this.prisma.termDocument.findFirst({
-      where: { id: documentId, companyId: user.companyId },
-      select: {
-        id: true,
-        status: true,
-        clientId: true,
-        content: true,
-        clientAttempts: true,
-        clientLockedUntil: true,
-      },
-    });
-    if (!document) throw new NotFoundException(NOT_FOUND);
-
-    const now = new Date();
-    if (document.clientLockedUntil && document.clientLockedUntil > now) {
-      throw new HttpException(LOCKED, HttpStatus.TOO_MANY_REQUESTS);
-    }
-
-    // Termo que não aguarda o cliente responde 409 antes de contar tentativa.
-    afterSignature(document.status, "CLIENT");
-
-    const content = readFrozenContent(this.cryptoService, document.content);
-    const matches =
-      digits(dto.document) === digits(content.client.document) &&
-      dto.birthDate === content.client.birthDate;
-    if (!matches) {
-      await this.registerFailedAttempt(document.id, now);
-      throw new BadRequestException(MISMATCH);
-    }
-    // Acertou: os erros anteriores deixam de contar.
-    if (document.clientAttempts > 0 || document.clientLockedUntil) {
-      await this.prisma.termDocument.update({
-        where: { id: document.id },
-        data: { clientAttempts: 0, clientLockedUntil: null },
-      });
-    }
+    const { document, content } = await this.checkIdentity(
+      documentId,
+      dto,
+      user,
+    );
 
     validateSignatureImage(dto.image);
     const checkedItems = this.checkedKeys(content.checkItems, dto.checkedItems);
@@ -184,10 +167,96 @@ export class TermSignService {
   }
 
   /**
-   * Fora da transação de propósito: a resposta é erro, e o erro desfaria a
-   * contagem se ela estivesse na mesma transação.
+   * Conferência única de CPF e nascimento (verificar e assinar). Confere o CPF
+   * primeiro; erro conta tentativa e o que atinge o limite bloqueia (429).
+   * Acerto zera os erros anteriores.
    */
-  private async registerFailedAttempt(documentId: string, now: Date) {
+  private async checkIdentity(
+    documentId: string,
+    dto: VerifyIdentityDto,
+    user: AuthenticatedUser,
+  ) {
+    const document = await this.prisma.termDocument.findFirst({
+      where: { id: documentId, companyId: user.companyId },
+      select: {
+        id: true,
+        status: true,
+        clientId: true,
+        content: true,
+        clientAttempts: true,
+        clientLockedUntil: true,
+      },
+    });
+    if (!document) throw new NotFoundException(NOT_FOUND);
+
+    const now = new Date();
+    if (document.clientLockedUntil && document.clientLockedUntil > now) {
+      throw this.lockedError();
+    }
+
+    // Termo que não aguarda o cliente responde 409 antes de contar tentativa.
+    afterSignature(document.status, "CLIENT");
+
+    const content = readFrozenContent(this.cryptoService, document.content);
+    const mismatch =
+      digits(dto.document) !== digits(content.client.document)
+        ? ("DOCUMENT_MISMATCH" as const)
+        : dto.birthDate !== content.client.birthDate
+          ? ("BIRTH_DATE_MISMATCH" as const)
+          : null;
+    if (mismatch) {
+      const attemptsLeft = await this.registerFailedAttempt(document.id, now);
+      // Esse erro esgotou as tentativas: já está bloqueado.
+      if (attemptsLeft === 0) throw this.lockedError();
+      const subject =
+        mismatch === "DOCUMENT_MISMATCH"
+          ? "O CPF informado não confere"
+          : "A data de nascimento não confere";
+      const remaining =
+        attemptsLeft === 1
+          ? "Resta 1 tentativa."
+          : `Restam ${attemptsLeft} tentativas.`;
+      // Corpo extra (reason, attemptsLeft) para a tela, como missingFields.
+      throw new BadRequestException({
+        statusCode: 400,
+        error: "Bad Request",
+        message: `${subject} com o cadastro do cliente. ${remaining}`,
+        reason: mismatch,
+        attemptsLeft,
+      });
+    }
+    // Acertou: os erros anteriores deixam de contar.
+    if (document.clientAttempts > 0 || document.clientLockedUntil) {
+      await this.prisma.termDocument.update({
+        where: { id: document.id },
+        data: { clientAttempts: 0, clientLockedUntil: null },
+      });
+    }
+    return { document, content };
+  }
+
+  /** 429 com o motivo no corpo, para a tela distinguir de erro de dado. */
+  private lockedError() {
+    return new HttpException(
+      {
+        statusCode: HttpStatus.TOO_MANY_REQUESTS,
+        error: "Too Many Requests",
+        message: LOCKED,
+        reason: "LOCKED",
+      },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+  }
+
+  /**
+   * Fora da transação de propósito: a resposta é erro, e o erro desfaria a
+   * contagem se ela estivesse na mesma transação. Devolve as tentativas que
+   * sobram (0 = bloqueou agora).
+   */
+  private async registerFailedAttempt(
+    documentId: string,
+    now: Date,
+  ): Promise<number> {
     // Incremento no banco: duas tentativas juntas não contam como uma.
     const { clientAttempts } = await this.prisma.termDocument.update({
       where: { id: documentId },
@@ -202,7 +271,9 @@ export class TermSignService {
           clientLockedUntil: new Date(now.getTime() + LOCK_MS),
         },
       });
+      return 0;
     }
+    return MAX_ATTEMPTS - clientAttempts;
   }
 
   /** Só chaves que existem no termo, sem repetir e na ordem do termo. */

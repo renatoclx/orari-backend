@@ -4,8 +4,8 @@ import {
   type TermSignatureStyleValue,
 } from "./term-signature-style";
 
-/** Assinatura do cliente no aparelho da empresa ("Assinar neste aparelho"). */
-export class SignInPersonDto {
+/** Conferência de identidade antes de assinar (passo "Confirme seus dados"). */
+export class VerifyIdentityDto {
   // Só dígitos: a tela tira a máscara; a conferência é com o CPF do envio.
   @Matches(/^\d{11}$/, { message: "Informe o CPF com 11 dígitos" })
   document!: string;
@@ -14,7 +14,10 @@ export class SignInPersonDto {
     message: "Informe a data de nascimento",
   })
   birthDate!: string;
+}
 
+/** Assinatura do cliente no aparelho da empresa ("Assinar neste aparelho"). */
+export class SignInPersonDto extends VerifyIdentityDto {
   // O conteúdo (PNG, tamanho) é conferido por validateSignatureImage.
   @IsString()
   image!: string;

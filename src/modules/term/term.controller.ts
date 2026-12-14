@@ -24,7 +24,7 @@ import type { AuthenticatedUser } from "../../common/interfaces/authenticated-us
 import { FindTermsQueryDto } from "./dto/find-terms-query.dto";
 import { PreviewTermsDto } from "./dto/preview-terms.dto";
 import { SendTermsDto } from "./dto/send-terms.dto";
-import { SignInPersonDto } from "./dto/sign-in-person.dto";
+import { SignInPersonDto, VerifyIdentityDto } from "./dto/sign-in-person.dto";
 import { TermReasonDto } from "./dto/term-reason.dto";
 import { TermDocumentService } from "./term-document.service";
 import { TermPdfService } from "./term-pdf.service";
@@ -121,6 +121,19 @@ export class TermController {
       ip,
       userAgent,
     );
+  }
+
+  // Passo "Confirme seus dados": mesma permissão da assinatura presencial. Rota
+  // própria (sufixo fixo), sem colisão com GET/POST :id.
+  @Post(":id/verify-identity")
+  @HttpCode(200)
+  @FeatureAction("edit")
+  verifyIdentity(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: VerifyIdentityDto,
+    @CurrentUser() currentUser: AuthenticatedUser,
+  ) {
+    return this.documentService.verifyIdentity(id, dto, currentUser);
   }
 
   @Post(":id/sign-in-person")

@@ -18,7 +18,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { AnamnesisCryptoService } from "../anamnesis/anamnesis-crypto.service";
 import { AuditService } from "../audit/audit.service";
 import { FindTermsQueryDto } from "./dto/find-terms-query.dto";
-import { SignInPersonDto } from "./dto/sign-in-person.dto";
+import { SignInPersonDto, VerifyIdentityDto } from "./dto/sign-in-person.dto";
 import type { TermDoc } from "./term-content-rules";
 import { frozenFields, readFrozenContent } from "./term-frozen-content";
 import { TermPdfService } from "./term-pdf.service";
@@ -275,6 +275,15 @@ export class TermDocumentService {
   ): Promise<TermDetail> {
     await this.signService.signInPerson(id, dto, currentUser, ip, userAgent);
     return this.findOne(id, currentUser);
+  }
+
+  // Só confere CPF e nascimento; não assina nem muda o termo.
+  verifyIdentity(
+    id: string,
+    dto: VerifyIdentityDto,
+    currentUser: AuthenticatedUser,
+  ): Promise<{ ok: true }> {
+    return this.signService.verifyIdentity(id, dto, currentUser);
   }
 
   // A tarefa do PDF desistiu: enfileira de novo e devolve o detalhe atualizado.

@@ -38,7 +38,7 @@ describe("SignInPersonDto", () => {
         birthDate: "17/05/1990",
         checkedItems: [1],
       }),
-    ).resolves.toEqual(["document", "birthDate", "checkedItems"]);
+    ).resolves.toEqual(["checkedItems", "document", "birthDate"]);
     await expect(
       errorsFor(SignInPersonDto, { ...signIn, document: "1234567890" }),
     ).resolves.toEqual(["document"]);

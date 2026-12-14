@@ -59,6 +59,10 @@ async function buildService(): Promise<TermSignService> {
 const statusOf = (error: unknown) =>
   (error as { getStatus(): number }).getStatus();
 
+// Corpo da resposta de erro (mensagem, reason e attemptsLeft).
+const bodyOf = (error: unknown) =>
+  (error as { getResponse(): unknown }).getResponse();
+
 // Forma gravada na n-ésima assinatura criada no teste.
 const createdStyle = (call: number) =>
   (
@@ -349,9 +353,10 @@ describe("TermSignService.signInPerson", () => {
     await expect(sign()).resolves.toBe("SIGNED");
 
     // O CPF "corrigido" no cadastro não vale: só o do envio.
-    await expect(sign({ document: "98765432100" })).rejects.toThrow(
-      new BadRequestException("Dados não conferem"),
+    const error = await sign({ document: "98765432100" }).catch(
+      (e: unknown) => e,
     );
+    expect(statusOf(error)).toBe(400);
     expect(tx.termSignature.create).toHaveBeenCalledTimes(1);
   });
 
@@ -369,10 +374,17 @@ describe("TermSignService.signInPerson", () => {
     await expect(sign()).resolves.toBe("SIGNED");
   });
 
-  it("dados não conferem: soma uma tentativa fora da transação e responde 400", async () => {
-    await expect(sign({ birthDate: "1990-05-18" })).rejects.toThrow(
-      new BadRequestException("Dados não conferem"),
+  it("CPF diferente: 400 com a mensagem do CPF, reason e attemptsLeft", async () => {
+    const error = await sign({ document: "00000000000" }).catch(
+      (e: unknown) => e,
     );
+    expect(statusOf(error)).toBe(400);
+    expect(bodyOf(error)).toMatchObject({
+      message:
+        "O CPF informado não confere com o cadastro do cliente. Restam 2 tentativas.",
+      reason: "DOCUMENT_MISMATCH",
+      attemptsLeft: 2,
+    });
     // Gravado pelo prisma, não pela transação que falha junto com a resposta.
     expect(prismaMock.termDocument.update).toHaveBeenCalledWith({
       where: { id: "doc-1" },
@@ -383,15 +395,58 @@ describe("TermSignService.signInPerson", () => {
     expect(tx.termSignature.create).not.toHaveBeenCalled();
   });
 
-  it("terceiro erro seguido: bloqueia por 15 minutos e zera as tentativas", async () => {
+  it("nascimento diferente: 400 com a mensagem do nascimento", async () => {
+    const error = await sign({ birthDate: "1990-05-18" }).catch(
+      (e: unknown) => e,
+    );
+    expect(statusOf(error)).toBe(400);
+    expect(bodyOf(error)).toMatchObject({
+      message:
+        "A data de nascimento não confere com o cadastro do cliente. Restam 2 tentativas.",
+      reason: "BIRTH_DATE_MISMATCH",
+      attemptsLeft: 2,
+    });
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("segundo erro: 'Resta 1 tentativa.' no singular", async () => {
+    prismaMock.termDocument.findFirst.mockResolvedValue(
+      stored({ clientAttempts: 1 }),
+    );
+    prismaMock.termDocument.update.mockResolvedValueOnce({ clientAttempts: 2 });
+    const error = await sign({ document: "00000000000" }).catch(
+      (e: unknown) => e,
+    );
+    expect(bodyOf(error)).toMatchObject({
+      message:
+        "O CPF informado não confere com o cadastro do cliente. Resta 1 tentativa.",
+      attemptsLeft: 1,
+    });
+  });
+
+  it("CPF e nascimento errados: acusa o CPF primeiro", async () => {
+    const error = await sign({
+      document: "00000000000",
+      birthDate: "2000-01-01",
+    }).catch((e: unknown) => e);
+    expect(bodyOf(error)).toMatchObject({ reason: "DOCUMENT_MISMATCH" });
+  });
+
+  it("erro que atinge o limite: bloqueia por 15 minutos, zera as tentativas e responde 429", async () => {
     prismaMock.termDocument.findFirst.mockResolvedValue(
       stored({ clientAttempts: 2 }),
     );
     prismaMock.termDocument.update.mockResolvedValueOnce({ clientAttempts: 3 });
 
-    await expect(sign({ document: "00000000000" })).rejects.toThrow(
-      new BadRequestException("Dados não conferem"),
+    const error = await sign({ document: "00000000000" }).catch(
+      (e: unknown) => e,
     );
+    expect(statusOf(error)).toBe(HttpStatus.TOO_MANY_REQUESTS);
+    expect(bodyOf(error)).toMatchObject({
+      message:
+        "Muitas tentativas erradas. Aguarde 15 minutos para tentar de novo.",
+      reason: "LOCKED",
+    });
     expect(prismaMock.termDocument.update).toHaveBeenLastCalledWith({
       where: { id: "doc-1" },
       data: {
@@ -406,15 +461,17 @@ describe("TermSignService.signInPerson", () => {
       stored({ clientLockedUntil: new Date(NOW.getTime() + 60_000) }),
     );
     const error = await sign().catch((e: unknown) => e);
-    expect(error).toMatchObject({
-      message: "Muitas tentativas. Tente de novo em 15 minutos",
+    expect(bodyOf(error)).toMatchObject({
+      message:
+        "Muitas tentativas erradas. Aguarde 15 minutos para tentar de novo.",
+      reason: "LOCKED",
     });
     expect(statusOf(error)).toBe(HttpStatus.TOO_MANY_REQUESTS);
     expect(prismaMock.termDocument.update).not.toHaveBeenCalled();
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
   });
 
-  it("sequência: três erros bloqueiam e a quarta tentativa, mesmo certa, dá 429", async () => {
+  it("sequência: o terceiro erro bloqueia e a quarta tentativa, mesmo certa, dá 429", async () => {
     // Banco em memória: o que o update grava, o próximo findFirst lê.
     const row = stored();
     prismaMock.termDocument.findFirst.mockImplementation(() =>
@@ -434,12 +491,18 @@ describe("TermSignService.signInPerson", () => {
       },
     );
 
-    for (let i = 0; i < 3; i++) {
+    // Os dois primeiros erros são 400 (restam 2 e 1); o terceiro já bloqueia.
+    for (const left of [2, 1]) {
       const error = await sign({ document: "00000000000" }).catch(
         (e: unknown) => e,
       );
-      expect(error).toEqual(new BadRequestException("Dados não conferem"));
+      expect(statusOf(error)).toBe(400);
+      expect(bodyOf(error)).toMatchObject({ attemptsLeft: left });
     }
+    const third = await sign({ document: "00000000000" }).catch(
+      (e: unknown) => e,
+    );
+    expect(statusOf(third)).toBe(429);
     const fourth = await sign().catch((e: unknown) => e);
     expect(statusOf(fourth)).toBe(429);
     expect(tx.termSignature.create).not.toHaveBeenCalled();
@@ -538,5 +601,110 @@ describe("TermSignService.signInPerson", () => {
     await expect(sign()).rejects.toBeInstanceOf(ConflictException);
     expect(tx.termSignature.create).not.toHaveBeenCalled();
     expect(queueMock.enqueue).not.toHaveBeenCalled();
+  });
+});
+
+describe("TermSignService.verifyIdentity", () => {
+  let service: TermSignService;
+  const NOW = new Date("2026-12-14T12:00:00Z");
+  const frozen = {
+    body: { type: "doc", content: [] },
+    checkItems: [],
+    fieldValues: {},
+    client: {
+      name: "Maria Souza",
+      document: "12345678901",
+      birthDate: "1990-05-17",
+    },
+    professional: { name: "Dra. Ana", registration: null },
+  };
+  const stored = (over: Record<string, unknown> = {}) => ({
+    id: "doc-1",
+    status: "AWAITING_CLIENT",
+    clientId: "client-1",
+    content: crypto.encrypt(JSON.stringify(frozen)),
+    clientAttempts: 0,
+    clientLockedUntil: null as Date | null,
+    ...over,
+  });
+  const verify = (over: Record<string, unknown> = {}) =>
+    service.verifyIdentity(
+      "doc-1",
+      { document: "12345678901", birthDate: "1990-05-17", ...over },
+      adminUser,
+    );
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    prismaMock.termDocument.findFirst.mockResolvedValue(stored());
+    prismaMock.termDocument.update.mockResolvedValue({ clientAttempts: 1 });
+    service = await buildService();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("dados conferem: { ok: true } sem assinar nada", async () => {
+    await expect(verify()).resolves.toEqual({ ok: true });
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(prismaMock.termDocument.update).not.toHaveBeenCalled();
+  });
+
+  it("acerto depois de erros zera as tentativas, como na assinatura", async () => {
+    prismaMock.termDocument.findFirst.mockResolvedValue(
+      stored({ clientAttempts: 2 }),
+    );
+    await expect(verify()).resolves.toEqual({ ok: true });
+    expect(prismaMock.termDocument.update).toHaveBeenCalledWith({
+      where: { id: "doc-1" },
+      data: { clientAttempts: 0, clientLockedUntil: null },
+    });
+  });
+
+  it("CPF diferente: 400 e conta a tentativa", async () => {
+    const error = await verify({ document: "00000000000" }).catch(
+      (e: unknown) => e,
+    );
+    expect(statusOf(error)).toBe(400);
+    expect(bodyOf(error)).toMatchObject({
+      reason: "DOCUMENT_MISMATCH",
+      attemptsLeft: 2,
+    });
+    expect(prismaMock.termDocument.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("nascimento diferente: 400 BIRTH_DATE_MISMATCH", async () => {
+    const error = await verify({ birthDate: "1990-05-18" }).catch(
+      (e: unknown) => e,
+    );
+    expect(bodyOf(error)).toMatchObject({ reason: "BIRTH_DATE_MISMATCH" });
+  });
+
+  it("bloqueado: 429 LOCKED, mesmo com os dados certos", async () => {
+    prismaMock.termDocument.findFirst.mockResolvedValue(
+      stored({ clientLockedUntil: new Date(NOW.getTime() + 60_000) }),
+    );
+    const error = await verify().catch((e: unknown) => e);
+    expect(statusOf(error)).toBe(429);
+    expect(bodyOf(error)).toMatchObject({ reason: "LOCKED" });
+  });
+
+  it("termo que não aguarda o cliente: 409 sem contar tentativa", async () => {
+    prismaMock.termDocument.findFirst.mockResolvedValue(
+      stored({ status: "SIGNED" }),
+    );
+    const error = await verify({ document: "00000000000" }).catch(
+      (e: unknown) => e,
+    );
+    expect(statusOf(error)).toBe(409);
+    expect(prismaMock.termDocument.update).not.toHaveBeenCalled();
+  });
+
+  it("termo de outra empresa: 404", async () => {
+    prismaMock.termDocument.findFirst.mockResolvedValue(null);
+    await expect(verify()).rejects.toThrow(NotFoundException);
   });
 });
