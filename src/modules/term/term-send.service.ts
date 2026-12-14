@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ForbiddenException,
+  Inject,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
@@ -8,6 +9,8 @@ import { randomUUID } from "node:crypto";
 import type { Prisma } from "../../../generated/prisma/client";
 import { AuditAction, PeopleType } from "../../../generated/prisma/enums";
 import type { AuthenticatedUser } from "../../common/interfaces/authenticated-user.interface";
+import { JOB_QUEUE } from "../../common/jobs/job-queue";
+import type { JobQueue } from "../../common/jobs/job-queue";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AnamnesisCryptoService } from "../anamnesis/anamnesis-crypto.service";
 import { formatAddress } from "../anamnesis/anamnesis-pdf-format";
@@ -56,6 +59,8 @@ type Prepared = {
   terms: PreparedTerm[];
   client: { name: string; document: string; birthDate: string };
   professional: { name: string; registration: string | null };
+  // O cadastro do cliente está ligado a uma conta do app.
+  clientHasApp: boolean;
 };
 
 const NOT_FOUND_TEMPLATE = "Modelo de termo não encontrado";
@@ -108,6 +113,7 @@ export class TermSendService {
     private readonly cryptoService: AnamnesisCryptoService,
     private readonly signService: TermSignService,
     private readonly companyAccessService: CompanyAccessService,
+    @Inject(JOB_QUEUE) private readonly jobQueue: JobQueue,
   ) {}
 
   /** Campos dos modelos escolhidos, juntando os de mesmo rótulo e tipo. */
@@ -124,14 +130,18 @@ export class TermSendService {
   }
 
   async preview(dto: PreviewTermsDto, currentUser: AuthenticatedUser) {
-    const { terms } = await this.prepare(dto, currentUser);
-    return terms.map(({ templateId, title, subtitle, body, checkItems }) => ({
-      templateId,
-      title,
-      subtitle,
-      body,
-      checkItems,
-    }));
+    const { terms, clientHasApp } = await this.prepare(dto, currentUser);
+    return {
+      items: terms.map(({ templateId, title, subtitle, body, checkItems }) => ({
+        templateId,
+        title,
+        subtitle,
+        body,
+        checkItems,
+      })),
+      // O painel avisa quando o cliente ainda não recebe o termo no app.
+      clientHasApp,
+    };
   }
 
   async send(
@@ -206,6 +216,13 @@ export class TermSendService {
               userAgent,
             )
           : document.status;
+        // Avisar cliente e profissional é na fila, na mesma transação: sem
+        // envio gravado não há aviso, e o aviso não atrasa a resposta.
+        await this.jobQueue.enqueue(
+          "term.notify",
+          { documentId: document.id },
+          tx,
+        );
         created.push({ id: document.id, title: document.title, status });
       }
       return created;
@@ -364,6 +381,7 @@ export class TermSendService {
 
     return {
       terms,
+      clientHasApp: client.clientAccountId !== null,
       client: {
         name: client.name,
         document: client.document,

@@ -6,6 +6,7 @@ import {
   adminUser,
   COMPANY_ID,
 } from "../../../test/fixtures/authenticated-users";
+import { JOB_QUEUE } from "../../common/jobs/job-queue";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AnamnesisCryptoService } from "../anamnesis/anamnesis-crypto.service";
 import { AuditService } from "../audit/audit.service";
@@ -83,6 +84,7 @@ const clientPerson = {
   id: "client-1",
   type: "CLIENT",
   deletedAt: null,
+  clientAccountId: null as string | null,
   name: "Maria Souza",
   document: "12345678901",
   birthDate: new Date("1990-05-17T00:00:00Z"),
@@ -123,7 +125,9 @@ describe("TermSendService", () => {
     termTemplate: { findMany: vi.fn() },
     company: { findUniqueOrThrow: vi.fn() },
     termDocument: { create: vi.fn() },
+    people: { findFirst: vi.fn() },
   };
+  const queueMock = { enqueue: vi.fn() };
   const peopleMock = { findDetail: vi.fn() };
   const auditMock = { record: vi.fn() };
   const signMock = { signAsProfessional: vi.fn() };
@@ -169,12 +173,30 @@ describe("TermSendService", () => {
         { provide: AnamnesisCryptoService, useValue: crypto },
         { provide: TermSignService, useValue: signMock },
         { provide: CompanyAccessService, useValue: accessMock },
+        { provide: JOB_QUEUE, useValue: queueMock },
       ],
     }).compile();
     service = module.get(TermSendService);
   });
 
   describe("send", () => {
+    it("cria uma tarefa de aviso por documento, na mesma transação", async () => {
+      await service.send(dto, adminUser);
+      expect(queueMock.enqueue).toHaveBeenCalledTimes(2);
+      expect(queueMock.enqueue).toHaveBeenNthCalledWith(
+        1,
+        "term.notify",
+        { documentId: "doc-1" },
+        prismaMock,
+      );
+      expect(queueMock.enqueue).toHaveBeenNthCalledWith(
+        2,
+        "term.notify",
+        { documentId: "doc-2" },
+        prismaMock,
+      );
+    });
+
     it("grava um documento por modelo (mesmo lote), cifrado e preenchido, e audita cada um", async () => {
       const result = await service.send(dto, adminUser, "10.0.0.1", "UA");
 
@@ -498,7 +520,7 @@ describe("TermSendService", () => {
 
   describe("preview", () => {
     it("devolve o texto preenchido de cada modelo sem gravar nada", async () => {
-      const result = await service.preview(dto, adminUser);
+      const { items: result } = await service.preview(dto, adminUser);
 
       expect(result).toHaveLength(2);
       expect(result[0]).toMatchObject({
@@ -516,6 +538,19 @@ describe("TermSendService", () => {
       });
       expect(prismaMock.termDocument.create).not.toHaveBeenCalled();
       expect(auditMock.record).not.toHaveBeenCalled();
+    });
+
+    it("informa se o cliente já tem acesso ao app", async () => {
+      expect((await service.preview(dto, adminUser)).clientHasApp).toBe(false);
+
+      peopleMock.findDetail.mockImplementation((id: string) =>
+        Promise.resolve(
+          id === "client-1"
+            ? { ...clientPerson, clientAccountId: "account-1" }
+            : professionalPerson,
+        ),
+      );
+      expect((await service.preview(dto, adminUser)).clientHasApp).toBe(true);
     });
   });
 
