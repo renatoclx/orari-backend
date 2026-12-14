@@ -161,4 +161,61 @@ describe("UpdateOwnCompanyDto", () => {
       "logoUrl",
     ]);
   });
+  describe("address", () => {
+    const address = {
+      cep: "50030230",
+      street: "Rua da Aurora",
+      number: "100",
+      cityId: "3f2b7a40-5c1e-4b8a-9d0e-1a2b3c4d5e6f",
+    };
+    const nested = (body: object) =>
+      validate(plainToInstance(UpdateOwnCompanyDto, body), {
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      }).then((errors) =>
+        errors.flatMap((error) => [
+          error.property,
+          ...(error.children ?? []).flatMap((child) => child.property),
+        ]),
+      );
+
+    it("aceita o endereço completo, com bairro e complemento opcionais", async () => {
+      await expect(nested({ address })).resolves.toEqual([]);
+      await expect(
+        nested({
+          address: {
+            ...address,
+            neighborhood: "Boa Vista",
+            complement: "Sala 2",
+          },
+        }),
+      ).resolves.toEqual([]);
+    });
+
+    it("aceita null (remove o endereço) e a ausência (não mexe)", async () => {
+      await expect(nested({ address: null })).resolves.toEqual([]);
+      await expect(nested({})).resolves.toEqual([]);
+    });
+
+    it("recusa CEP com máscara, rua vazia e cidade que não é UUID", async () => {
+      await expect(
+        nested({ address: { ...address, cep: "50030-230" } }),
+      ).resolves.toEqual(["address", "cep"]);
+      await expect(
+        nested({ address: { ...address, street: "" } }),
+      ).resolves.toEqual(["address", "street"]);
+      await expect(
+        nested({ address: { ...address, cityId: "x" } }),
+      ).resolves.toEqual(["address", "cityId"]);
+    });
+
+    it("recusa dono, tipo e principal no corpo (a empresa e o tipo vêm do servidor)", async () => {
+      await expect(
+        nested({ address: { ...address, companyId: address.cityId } }),
+      ).resolves.toEqual(["address", "companyId"]);
+      await expect(
+        nested({ address: { ...address, isPrincipal: false } }),
+      ).resolves.toEqual(["address", "isPrincipal"]);
+    });
+  });
 });

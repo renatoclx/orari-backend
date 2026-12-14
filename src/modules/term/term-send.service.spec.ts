@@ -431,10 +431,68 @@ describe("TermSendService", () => {
       peopleMock.findDetail
         .mockResolvedValueOnce(clientPerson)
         .mockResolvedValueOnce({ ...professionalPerson, name: "" });
-      await expect(service.send(dto, adminUser)).rejects.toThrow(
-        new BadRequestException("Falta no cadastro: Nome do profissional"),
-      );
+      await expect(service.send(dto, adminUser)).rejects.toMatchObject({
+        message: "Falta no cadastro: Nome do profissional",
+        response: expect.objectContaining({
+          missingFields: ["professional.name"],
+        }) as unknown,
+      });
       expect(prismaMock.termDocument.create).not.toHaveBeenCalled();
+    });
+
+    it("dados faltando: devolve missingFields sem repetição, na ordem das variáveis", async () => {
+      // Variável repetida entre os modelos e fora da ordem da lista.
+      prismaMock.termTemplate.findMany.mockResolvedValue([
+        {
+          id: T1,
+          versions: [
+            version(
+              T1,
+              "Termo A",
+              [],
+              doc(
+                variable("professional.registration"),
+                variable("company.city"),
+              ),
+            ),
+          ],
+        },
+        {
+          id: T2,
+          versions: [
+            version(
+              T2,
+              "Termo B",
+              [],
+              doc(variable("company.city"), variable("client.email")),
+            ),
+          ],
+        },
+      ]);
+      peopleMock.findDetail
+        .mockResolvedValueOnce({ ...clientPerson, principalContact: null })
+        .mockResolvedValueOnce({
+          ...professionalPerson,
+          professionalRegistration: null,
+        });
+
+      const error = await service
+        .send({ ...dto, fieldValues: {} }, adminUser)
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getStatus()).toBe(400);
+      expect((error as BadRequestException).getResponse()).toEqual({
+        statusCode: 400,
+        error: "Bad Request",
+        message:
+          "Falta no cadastro: E-mail do cliente, Cidade/UF da empresa, Registro profissional",
+        missingFields: [
+          "client.email",
+          "company.city",
+          "professional.registration",
+        ],
+      });
     });
   });
 

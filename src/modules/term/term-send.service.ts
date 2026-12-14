@@ -26,7 +26,11 @@ import {
   resolveVariables,
 } from "./term-fill";
 import { TermSignService } from "./term-sign.service";
-import { TERM_VARIABLE_LABELS } from "./term-variables";
+import {
+  TERM_VARIABLE_KEYS,
+  TERM_VARIABLE_LABELS,
+  type TermVariableKey,
+} from "./term-variables";
 
 type CheckItem = { key: string; label: string };
 type FrozenField = {
@@ -303,19 +307,29 @@ export class TermSendService {
     });
 
     // Antes de preencher: fillTermDoc troca variável sem valor por "—".
-    const missing = new Set<string>();
+    const missing = new Set<TermVariableKey>();
     for (const template of templates) {
       for (const key of missingVariables(
         template.versions[0].body as unknown as TermDoc,
         values,
       )) {
-        missing.add(TERM_VARIABLE_LABELS[key]);
+        missing.add(key);
       }
     }
     if (missing.size > 0) {
-      throw new BadRequestException(
-        `Falta no cadastro: ${[...missing].join(", ")}`,
+      // Na ordem fixa das variáveis, para a tela agrupar por dono do dado
+      // (cliente, profissional, empresa) e apontar o cadastro certo.
+      const missingFields = TERM_VARIABLE_KEYS.filter((key) =>
+        missing.has(key),
       );
+      throw new BadRequestException({
+        statusCode: 400,
+        error: "Bad Request",
+        message: `Falta no cadastro: ${missingFields
+          .map((key) => TERM_VARIABLE_LABELS[key])
+          .join(", ")}`,
+        missingFields,
+      });
     }
 
     const terms = templates.map((template): PreparedTerm => {
