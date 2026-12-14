@@ -108,6 +108,24 @@ describe("termDocToPdf", () => {
     expect(JSON.stringify(list.ol)).toContain('"italics":true');
   });
 
+  it("nó desconhecido é ignorado, sem virar undefined no conteúdo", () => {
+    const content = termDocToPdf({
+      type: "doc",
+      content: [
+        { type: "table" },
+        {
+          type: "bulletList",
+          content: [{ type: "image" }, { type: "listItem", content: [] }],
+        },
+        { type: "paragraph", content: [{ type: "text", text: "ok" }] },
+      ],
+    } as unknown as TermDoc) as { ul?: unknown[] }[];
+
+    expect(content).toHaveLength(2);
+    expect(content.every((item) => item !== undefined)).toBe(true);
+    expect(content[0].ul).toHaveLength(1);
+  });
+
   it("textos vizinhos ficam no mesmo parágrafo e hardBreak vira quebra de linha", () => {
     const [paragraph] = termDocToPdf({
       type: "doc",

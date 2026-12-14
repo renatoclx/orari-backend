@@ -18,7 +18,7 @@ import { AuditService } from "../audit/audit.service";
 import { FindTermsQueryDto } from "./dto/find-terms-query.dto";
 import { SignInPersonDto } from "./dto/sign-in-person.dto";
 import type { TermDoc } from "./term-content-rules";
-import { readFrozenContent } from "./term-frozen-content";
+import { frozenFields, readFrozenContent } from "./term-frozen-content";
 import { TermSignService } from "./term-sign.service";
 import { canCancel, canRevoke } from "./term-status";
 
@@ -40,7 +40,7 @@ export type TermDetail = TermListItem & {
   subtitle: string | null;
   body: TermDoc;
   checkItems: { key: string; label: string }[];
-  fieldValues: Record<string, string>;
+  fields: { label: string; type: "TEXT" | "DATE"; value: string }[];
   clientChecked: string[] | null;
   signatures: {
     role: TermSignerRole;
@@ -132,12 +132,13 @@ export class TermDocumentService {
   ) {}
 
   async findAll(
-    { page, limit, clientId, status, from, to }: FindTermsQueryDto,
+    { page, limit, clientId, batchId, status, from, to }: FindTermsQueryDto,
     currentUser: AuthenticatedUser,
   ): Promise<PaginatedResult<TermListItem>> {
     const where: Prisma.TermDocumentWhereInput = {
       companyId: currentUser.companyId,
       ...(clientId && { clientId }),
+      ...(batchId && { batchId }),
       ...(status && { status }),
       ...((from || to) && { sentAt: { gte: from, lte: to } }),
     };
@@ -213,7 +214,7 @@ export class TermDocumentService {
       subtitle: document.subtitle,
       body: content.body,
       checkItems: content.checkItems,
-      fieldValues: content.fieldValues,
+      fields: frozenFields(content),
       clientChecked: clientSignature
         ? ((clientSignature.checkedItems as string[] | null) ?? [])
         : null,

@@ -22,6 +22,7 @@ const crypto = new AnamnesisCryptoService({
 const PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 const DOCUMENT_ID = "6f1c2b0e-8a41-4d55-9c1a-0a5b2f3d4e5f";
+const TEMP = `${DOCUMENT_ID}.ab12cd34.tmp`;
 
 const frozen = {
   body: {
@@ -92,7 +93,12 @@ describe("TermPdfService", () => {
     user: { findMany: vi.fn() },
   };
   const auditMock = { record: vi.fn() };
-  const fileMock = { save: vi.fn(), read: vi.fn() };
+  const fileMock = {
+    saveTemp: vi.fn(),
+    commit: vi.fn(),
+    discard: vi.fn(),
+    read: vi.fn(),
+  };
   const runnerMock = { register: vi.fn() };
   const logoStorageMock = { read: vi.fn() };
 
@@ -100,6 +106,7 @@ describe("TermPdfService", () => {
     vi.resetAllMocks();
     prismaMock.termDocument.findFirst.mockResolvedValue(document());
     prismaMock.termDocument.updateMany.mockResolvedValue({ count: 1 });
+    fileMock.saveTemp.mockResolvedValue(TEMP);
     prismaMock.user.findMany.mockResolvedValue([
       { id: "admin-1", name: "Ana Paula" },
     ]);
@@ -126,14 +133,14 @@ describe("TermPdfService", () => {
   });
 
   describe("generate", () => {
-    it("grava o PDF cifrado antes de registrar o SHA-256 do arquivo sem cifra", async () => {
+    it("grava num temporário, registra o SHA-256 do arquivo sem cifra e só então renomeia", async () => {
       await service.generate(DOCUMENT_ID);
 
-      expect(fileMock.save).toHaveBeenCalledWith(
+      expect(fileMock.saveTemp).toHaveBeenCalledWith(
         DOCUMENT_ID,
         expect.any(Buffer),
       );
-      const [, pdf] = fileMock.save.mock.calls[0] as [string, Buffer];
+      const [, pdf] = fileMock.saveTemp.mock.calls[0] as [string, Buffer];
       expect(pdf.subarray(0, 4).toString()).toBe("%PDF");
       expect(prismaMock.termDocument.updateMany).toHaveBeenCalledWith({
         where: { id: DOCUMENT_ID, pdfGeneratedAt: null },
@@ -142,9 +149,33 @@ describe("TermPdfService", () => {
           pdfGeneratedAt: expect.any(Date) as Date,
         },
       });
-      expect(fileMock.save.mock.invocationCallOrder[0]).toBeLessThan(
-        prismaMock.termDocument.updateMany.mock.invocationCallOrder[0],
+      expect(fileMock.commit).toHaveBeenCalledWith(DOCUMENT_ID, TEMP);
+      expect(fileMock.discard).not.toHaveBeenCalled();
+      const order = (m: { mock: { invocationCallOrder: number[] } }) =>
+        m.mock.invocationCallOrder[0];
+      expect(order(fileMock.saveTemp)).toBeLessThan(
+        order(prismaMock.termDocument.updateMany),
       );
+      expect(order(prismaMock.termDocument.updateMany)).toBeLessThan(
+        order(fileMock.commit),
+      );
+    });
+
+    it("perdeu a corrida (outra execução já registrou): apaga o temporário e não renomeia", async () => {
+      prismaMock.termDocument.updateMany.mockResolvedValue({ count: 0 });
+
+      await service.generate(DOCUMENT_ID);
+
+      expect(fileMock.discard).toHaveBeenCalledWith(TEMP);
+      expect(fileMock.commit).not.toHaveBeenCalled();
+    });
+
+    it("falha ao registrar no banco: apaga o temporário e lança (a fila tenta de novo)", async () => {
+      prismaMock.termDocument.updateMany.mockRejectedValue(new Error("banco"));
+
+      await expect(service.generate(DOCUMENT_ID)).rejects.toThrow("banco");
+      expect(fileMock.discard).toHaveBeenCalledWith(TEMP);
+      expect(fileMock.commit).not.toHaveBeenCalled();
     });
 
     it("documento que já tem PDF: não faz nada (tarefa retomada)", async () => {
@@ -154,12 +185,12 @@ describe("TermPdfService", () => {
 
       await service.generate(DOCUMENT_ID);
 
-      expect(fileMock.save).not.toHaveBeenCalled();
+      expect(fileMock.saveTemp).not.toHaveBeenCalled();
       expect(prismaMock.termDocument.updateMany).not.toHaveBeenCalled();
     });
 
     it("falha ao gravar o arquivo: lança e não registra nada (a fila tenta de novo)", async () => {
-      fileMock.save.mockRejectedValue(new Error("disco cheio"));
+      fileMock.saveTemp.mockRejectedValue(new Error("disco cheio"));
 
       await expect(service.generate(DOCUMENT_ID)).rejects.toThrow(
         "disco cheio",
@@ -180,7 +211,7 @@ describe("TermPdfService", () => {
       );
 
       await expect(service.generate(DOCUMENT_ID)).rejects.toThrow();
-      expect(fileMock.save).not.toHaveBeenCalled();
+      expect(fileMock.saveTemp).not.toHaveBeenCalled();
       expect(prismaMock.termDocument.updateMany).not.toHaveBeenCalled();
     });
 
@@ -189,7 +220,7 @@ describe("TermPdfService", () => {
 
       await service.generate(DOCUMENT_ID);
 
-      expect(fileMock.save).not.toHaveBeenCalled();
+      expect(fileMock.saveTemp).not.toHaveBeenCalled();
     });
   });
 

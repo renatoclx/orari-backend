@@ -19,6 +19,7 @@ const LABELS: Record<string, string> = {
   tabs: "Comandas",
   anamnesis: "Fichas de anamnese",
   "class-groups": "Turmas",
+  terms: "Termos",
 };
 
 const label = (key: string) => LABELS[key] ?? key;

@@ -1,5 +1,5 @@
 import { ConfigService } from "@nestjs/config";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -27,22 +27,55 @@ describe("TermFileStorage", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it("grava cifrado em terms/<id>.pdf.bin e lê de volta o original", async () => {
+  it("grava (via temporário) cifrado em terms/<id>.pdf.bin e lê de volta o original", async () => {
     const pdf = Buffer.from("%PDF-1.7 conteudo");
 
-    await storage.save(ID, pdf);
+    await storage.commit(ID, await storage.saveTemp(ID, pdf));
 
     const onDisk = await readFile(join(dir, "terms", `${ID}.pdf.bin`));
     expect(onDisk.includes(pdf)).toBe(false);
     expect((await storage.read(ID))?.equals(pdf)).toBe(true);
   });
 
+  it("saveTemp grava cifrado num .tmp único e commit o renomeia para o definitivo", async () => {
+    const pdf = Buffer.from("%PDF-1.7 conteudo");
+
+    const temp = await storage.saveTemp(ID, pdf);
+    const other = await storage.saveTemp(ID, pdf);
+
+    expect(temp).not.toBe(other);
+    expect(await storage.read(ID)).toBeNull();
+    expect((await readdir(join(dir, "terms"))).sort()).toEqual(
+      [temp, other].sort(),
+    );
+    expect(temp).toMatch(new RegExp(`^${ID}\\.[0-9a-f]+\\.tmp$`));
+
+    await storage.commit(ID, temp);
+    expect((await storage.read(ID))?.equals(pdf)).toBe(true);
+    expect(await readdir(join(dir, "terms"))).not.toContain(temp);
+  });
+
+  it("discard apaga o temporário e ignora um que não existe mais", async () => {
+    const temp = await storage.saveTemp(ID, Buffer.from("a"));
+
+    await storage.discard(temp);
+    await storage.discard(temp);
+
+    expect(await readdir(join(dir, "terms"))).toEqual([]);
+  });
+
+  it("commit e discard recusam nome de temporário fora do padrão", async () => {
+    await expect(storage.commit(ID, "../x.tmp")).rejects.toThrow();
+    await expect(storage.discard("../x.tmp")).rejects.toThrow();
+    await expect(storage.saveTemp("../x", Buffer.from("a"))).rejects.toThrow();
+  });
+
   it("arquivo ausente devolve null", async () => {
     expect(await storage.read(ID)).toBeNull();
   });
 
-  it("id que não é UUID não toca o disco: save lança e read devolve null", async () => {
-    await expect(storage.save("../x", Buffer.from("a"))).rejects.toThrow();
+  it("id que não é UUID não toca o disco: saveTemp lança e read devolve null", async () => {
+    await expect(storage.saveTemp("../x", Buffer.from("a"))).rejects.toThrow();
     expect(await storage.read("../x")).toBeNull();
   });
 });

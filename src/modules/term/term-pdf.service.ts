@@ -95,7 +95,7 @@ export class TermPdfService implements OnModuleInit {
   /**
    * Tratador da tarefa. Idempotente (a tarefa pode rodar duas vezes): termo que
    * já tem PDF não é tocado. Qualquer erro sobe, nada é registrado e a fila
-   * tenta de novo; o arquivo é gravado antes do registro no banco.
+   * tenta de novo.
    */
   async generate(documentId: string): Promise<void> {
     const document = await this.prisma.termDocument.findFirst({
@@ -170,16 +170,28 @@ export class TermPdfService implements OnModuleInit {
     });
 
     const pdf = await pdfmake.createPdf(definition).getBuffer();
-    await this.files.save(document.id, pdf);
-    // Só registra com o arquivo já gravado; `pdfGeneratedAt: null` garante que
-    // uma execução concorrente não troque o hash de um PDF já registrado.
-    await this.prisma.termDocument.updateMany({
-      where: { id: document.id, pdfGeneratedAt: null },
-      data: {
-        pdfSha256: createHash("sha256").update(pdf).digest("hex"),
-        pdfGeneratedAt: new Date(),
-      },
-    });
+    // Grava num temporário único e só renomeia quem ganhar o registro: duas
+    // gerações simultâneas geram bytes diferentes (data de criação do pdfmake)
+    // e o hash no banco tem de bater com o arquivo final.
+    const temp = await this.files.saveTemp(document.id, pdf);
+    let registered: Prisma.BatchPayload;
+    try {
+      registered = await this.prisma.termDocument.updateMany({
+        where: { id: document.id, pdfGeneratedAt: null },
+        data: {
+          pdfSha256: createHash("sha256").update(pdf).digest("hex"),
+          pdfGeneratedAt: new Date(),
+        },
+      });
+    } catch (error) {
+      await this.files.discard(temp);
+      throw error;
+    }
+    if (registered.count === 1) {
+      await this.files.commit(document.id, temp);
+    } else {
+      await this.files.discard(temp);
+    }
   }
 
   /** Bytes do PDF pronto; antes disso (ou com o arquivo ausente), 409. */

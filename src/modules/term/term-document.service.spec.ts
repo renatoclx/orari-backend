@@ -133,6 +133,7 @@ describe("TermDocumentService", () => {
           page: 2,
           limit: 10,
           clientId: "client-1",
+          batchId: "batch-1",
           status: "SIGNED",
           from,
           to,
@@ -143,6 +144,7 @@ describe("TermDocumentService", () => {
       const where = {
         companyId: COMPANY_ID,
         clientId: "client-1",
+        batchId: "batch-1",
         status: "SIGNED",
         sentAt: { gte: from, lte: to },
       };
@@ -226,7 +228,8 @@ describe("TermDocumentService", () => {
         pdfReady: false,
         body: frozen.body,
         checkItems: frozen.checkItems,
-        fieldValues: frozen.fieldValues,
+        // Documento no formato antigo (só fieldValues): rótulo vem da chave.
+        fields: [{ label: "produto", type: "TEXT", value: "Toxina" }],
         clientChecked: ["imagem"],
         signatures: [
           {
@@ -242,6 +245,46 @@ describe("TermDocumentService", () => {
         revokedAt: null,
         canSignAsProfessional: true,
       });
+    });
+
+    it("formato novo: devolve os campos com rótulo, tipo e valor, na ordem gravada", async () => {
+      const fields = [
+        {
+          mergeKey: "TEXT:produto",
+          label: "Produto",
+          type: "TEXT",
+          value: "Toxina",
+        },
+        {
+          mergeKey: "DATE:retorno",
+          label: "Retorno",
+          type: "DATE",
+          value: "2026-12-20",
+        },
+      ];
+      const rest = { ...frozen, fieldValues: undefined };
+      prismaMock.termDocument.findFirst.mockResolvedValue(
+        row({ content: crypto.encrypt(JSON.stringify({ ...rest, fields })) }),
+      );
+
+      const detail = await service.findOne("doc-1", adminUser);
+
+      expect(detail.fields).toEqual([
+        { label: "Produto", type: "TEXT", value: "Toxina" },
+        { label: "Retorno", type: "DATE", value: "2026-12-20" },
+      ]);
+      expect(detail).not.toHaveProperty("fieldValues");
+    });
+
+    it("documento sem campos nenhum (nem formato antigo): fields vazio, sem lançar", async () => {
+      const rest = { ...frozen, fieldValues: undefined };
+      prismaMock.termDocument.findFirst.mockResolvedValue(
+        row({ content: crypto.encrypt(JSON.stringify(rest)) }),
+      );
+
+      const detail = await service.findOne("doc-1", adminUser);
+
+      expect(detail.fields).toEqual([]);
     });
 
     it("cliente ainda não assinou: clientChecked null", async () => {

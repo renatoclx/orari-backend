@@ -28,6 +28,12 @@ import { TermSignService } from "./term-sign.service";
 import { TERM_VARIABLE_LABELS } from "./term-variables";
 
 type CheckItem = { key: string; label: string };
+type FrozenField = {
+  mergeKey: string;
+  label: string;
+  type: "TEXT" | "DATE";
+  value: string;
+};
 
 /** Um termo pronto para enviar: texto já preenchido e o que será congelado. */
 type PreparedTerm = {
@@ -41,7 +47,7 @@ type PreparedTerm = {
 
 type Prepared = {
   terms: PreparedTerm[];
-  fieldValues: Record<string, string>;
+  fields: FrozenField[];
   client: { name: string; document: string; birthDate: string };
   professional: { name: string; registration: string | null };
 };
@@ -155,7 +161,7 @@ export class TermSendService {
         const content = JSON.stringify({
           body: term.body,
           checkItems: term.checkItems,
-          fieldValues: prepared.fieldValues,
+          fields: prepared.fields,
           client: prepared.client,
           professional: prepared.professional,
         });
@@ -330,7 +336,13 @@ export class TermSendService {
 
     return {
       terms,
-      fieldValues,
+      // Rótulo e tipo congelados com o valor: o detalhe não relê o modelo.
+      fields: merged.map(({ mergeKey, label, type }) => ({
+        mergeKey,
+        label,
+        type,
+        value: fieldValues[mergeKey],
+      })),
       client: {
         name: client.name,
         document: client.document,

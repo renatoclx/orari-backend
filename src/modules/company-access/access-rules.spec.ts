@@ -81,6 +81,14 @@ describe("assertValidAccess", () => {
     );
   });
 
+  it("a mensagem de dependência chama Termos pelo nome, não pela chave", () => {
+    // Só Termos liberado: falta ver Clientes.
+    const matrix = [full("terms"), full("professionals")];
+    expect(() => assertValidAccess(matrix)).toThrow(
+      /Para liberar Termos, libere Visualiza em Clientes/,
+    );
+  });
+
   it("funcionalidade sem Visualiza não puxa dependência", () => {
     // Só os cadastros liberados; turmas, agendamentos etc. desligados.
     const matrix = ["clients", "professionals", "services"].map(full);

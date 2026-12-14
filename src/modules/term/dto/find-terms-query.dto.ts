@@ -9,6 +9,11 @@ export class FindTermsQueryDto extends PaginationQueryDto {
   @IsUUID("all")
   clientId?: string;
 
+  /** Termos de um mesmo envio (a tela do lote). */
+  @IsOptional()
+  @IsUUID("all")
+  batchId?: string;
+
   @IsOptional()
   @IsEnum(TermStatus)
   status?: TermStatus;

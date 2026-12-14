@@ -68,7 +68,15 @@ function inlineRuns(nodes: TermInline[] = []): Content[] {
   });
 }
 
-function blockToPdf(block: TermBlock): Content {
+// Bloco que o PDF não conhece (conteúdo de versão futura do editor) é ignorado.
+function blocksToPdf(blocks: TermBlock[]): Content[] {
+  return blocks.flatMap((block) => {
+    const content = blockToPdf(block);
+    return content ? [content] : [];
+  });
+}
+
+function blockToPdf(block: TermBlock): Content | null {
   switch (block.type) {
     case "heading":
       return {
@@ -79,18 +87,18 @@ function blockToPdf(block: TermBlock): Content {
         margin: [0, 8, 0, 4],
       };
     case "bulletList":
-      return { ul: block.content.map(blockToPdf), margin: [0, 0, 0, 6] };
+      return { ul: blocksToPdf(block.content), margin: [0, 0, 0, 6] };
     case "orderedList": {
       const type = block.attrs?.type ? ORDERED_TYPES[block.attrs.type] : null;
       return {
-        ol: block.content.map(blockToPdf),
+        ol: blocksToPdf(block.content),
         start: block.attrs?.start ?? 1,
         ...(type && { type }),
         margin: [0, 0, 0, 6],
       } as Content;
     }
     case "listItem":
-      return { stack: block.content.map(blockToPdf) };
+      return { stack: blocksToPdf(block.content) };
     case "paragraph":
       return {
         // Parágrafo vazio ainda ocupa uma linha, como no editor.
@@ -98,12 +106,14 @@ function blockToPdf(block: TermBlock): Content {
         margin: [0, 0, 0, 6],
         alignment: "justify",
       };
+    default:
+      return null;
   }
 }
 
 /** Texto do termo (JSON do editor) como conteúdo do pdfmake. */
 export function termDocToPdf(doc: TermDoc): Content[] {
-  return doc.content.map(blockToPdf);
+  return blocksToPdf(doc.content);
 }
 
 // Caixa de marcar desenhada (Roboto não tem ☑/☐ e a caixa sairia em branco).

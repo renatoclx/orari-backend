@@ -97,7 +97,7 @@ describe("PeopleService", () => {
       );
       expect(prismaMock.people.create).toHaveBeenCalledWith({
         data: { ...dto, normalizedName: "maria", companyId: COMPANY_ID },
-        omit: { normalizedName: true },
+        omit: { normalizedName: true, signatureImage: true },
       });
     });
 
@@ -196,7 +196,7 @@ describe("PeopleService", () => {
             },
           },
         }) as unknown,
-        omit: { normalizedName: true },
+        omit: { normalizedName: true, signatureImage: true },
       });
     });
 
@@ -576,7 +576,7 @@ describe("PeopleService", () => {
       ).rejects.toBeInstanceOf(NotFoundException);
       expect(prismaMock.people.findFirst).toHaveBeenCalledWith({
         where: { id: "1", companyId: COMPANY_ID, deletedAt: null },
-        omit: { normalizedName: true },
+        omit: { normalizedName: true, signatureImage: true },
       });
     });
   });
@@ -659,7 +659,7 @@ describe("PeopleService", () => {
           normalizedName: "maria conceicao",
           updatedAt: anyDate,
         },
-        omit: { normalizedName: true },
+        omit: { normalizedName: true, signatureImage: true },
       });
     });
 
@@ -675,7 +675,7 @@ describe("PeopleService", () => {
       expect(prismaMock.people.update).toHaveBeenCalledWith({
         where: { id: "1" },
         data: { professionalRegistration: null, updatedAt: anyDate },
-        omit: { normalizedName: true },
+        omit: { normalizedName: true, signatureImage: true },
       });
     });
 
@@ -687,7 +687,7 @@ describe("PeopleService", () => {
       expect(prismaMock.people.update).toHaveBeenCalledWith({
         where: { id: "1" },
         data: { profession: "Médica", updatedAt: anyDate },
-        omit: { normalizedName: true },
+        omit: { normalizedName: true, signatureImage: true },
       });
     });
 
@@ -722,7 +722,7 @@ describe("PeopleService", () => {
       expect(prismaMock.people.update).toHaveBeenCalledWith({
         where: { id: "1" },
         data: { deletedAt: null, updatedAt: anyDate },
-        omit: { normalizedName: true },
+        omit: { normalizedName: true, signatureImage: true },
       });
     });
 

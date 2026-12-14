@@ -103,7 +103,7 @@ const professionalPerson = {
 type Content = {
   client: unknown;
   professional: unknown;
-  fieldValues: unknown;
+  fields: unknown;
   checkItems: unknown;
   body: { content: { content: unknown[] }[] };
 };
@@ -206,7 +206,16 @@ describe("TermSendService", () => {
         name: "Dra. Ana",
         registration: "Coren 123",
       });
-      expect(content.fieldValues).toEqual({ [dateKey]: "2026-12-20" });
+      // Rótulo e tipo congelados junto do valor enviado.
+      expect(content.fields).toEqual([
+        {
+          mergeKey: dateKey,
+          label: "Data do retorno",
+          type: "DATE",
+          value: "2026-12-20",
+        },
+      ]);
+      expect(content).not.toHaveProperty("fieldValues");
       expect(content.checkItems).toEqual([
         { key: "aceite", label: "Li e concordo" },
       ]);
