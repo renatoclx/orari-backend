@@ -1,9 +1,23 @@
 import { Module } from "@nestjs/common";
+import { AnamnesisModule } from "../anamnesis/anamnesis.module";
+import { PeopleModule } from "../people/people.module";
+import { MySignatureController } from "./my-signature.controller";
+import { MySignatureService } from "./my-signature.service";
+import { TermController } from "./term.controller";
+import { TermSendService } from "./term-send.service";
+import { TermSignService } from "./term-sign.service";
 import { TermTemplateController } from "./term-template.controller";
 import { TermTemplateService } from "./term-template.service";
 
 @Module({
-  controllers: [TermTemplateController],
-  providers: [TermTemplateService],
+  imports: [AnamnesisModule, PeopleModule],
+  controllers: [TermTemplateController, TermController, MySignatureController],
+  providers: [
+    TermTemplateService,
+    TermSendService,
+    TermSignService,
+    MySignatureService,
+  ],
+  exports: [TermSignService],
 })
 export class TermModule {}

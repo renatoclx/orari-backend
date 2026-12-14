@@ -1,0 +1,375 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
+import { randomUUID } from "node:crypto";
+import type { Prisma } from "../../../generated/prisma/client";
+import { AuditAction, PeopleType } from "../../../generated/prisma/enums";
+import type { AuthenticatedUser } from "../../common/interfaces/authenticated-user.interface";
+import { PrismaService } from "../../prisma/prisma.service";
+import { AnamnesisCryptoService } from "../anamnesis/anamnesis-crypto.service";
+import { formatAddress } from "../anamnesis/anamnesis-pdf-format";
+import { AuditService } from "../audit/audit.service";
+import { PeopleService } from "../people/people.service";
+import { PreviewTermsDto } from "./dto/preview-terms.dto";
+import { SendTermsDto } from "./dto/send-terms.dto";
+import type { TermDoc } from "./term-content-rules";
+import type { MergedField, TermField } from "./term-fill";
+import {
+  fillTermDoc,
+  mergeFields,
+  missingVariables,
+  resolveVariables,
+} from "./term-fill";
+import { TermSignService } from "./term-sign.service";
+import { TERM_VARIABLE_LABELS } from "./term-variables";
+
+type CheckItem = { key: string; label: string };
+
+/** Um termo pronto para enviar: texto já preenchido e o que será congelado. */
+type PreparedTerm = {
+  templateId: string;
+  templateVersionId: string;
+  title: string;
+  subtitle: string | null;
+  body: TermDoc;
+  checkItems: CheckItem[];
+};
+
+type Prepared = {
+  terms: PreparedTerm[];
+  fieldValues: Record<string, string>;
+  client: { name: string; document: string; birthDate: string };
+  professional: { name: string; registration: string | null };
+};
+
+const NOT_FOUND_TEMPLATE = "Modelo de termo não encontrado";
+
+// Contato e endereço principais da empresa (para as variáveis do texto).
+const companyArgs = {
+  select: {
+    corporateReason: true,
+    fantasyName: true,
+    document: true,
+    timezone: true,
+    contacts: {
+      where: { isPrincipal: true, deletedAt: null },
+      select: { phone: true },
+      take: 1,
+    },
+    addresses: {
+      where: { isPrincipal: true, deletedAt: null },
+      select: {
+        cep: true,
+        street: true,
+        number: true,
+        complement: true,
+        neighborhood: true,
+        city: { select: { name: true, state: { select: { acronym: true } } } },
+      },
+      take: 1,
+    },
+  },
+} satisfies Prisma.CompanyDefaultArgs;
+
+/** "aaaa-mm-dd" que existe no calendário (31/02 não vale). */
+function isValidDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
+}
+
+/**
+ * Envio de termos: monta (prévia) e grava (envio) os termos de um cliente em
+ * nome de um profissional. No envio, texto, campos e dados do cliente ficam
+ * congelados e cifrados no documento; nada é relido do modelo ou do cadastro.
+ */
+@Injectable()
+export class TermSendService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly peopleService: PeopleService,
+    private readonly auditService: AuditService,
+    private readonly cryptoService: AnamnesisCryptoService,
+    private readonly signService: TermSignService,
+  ) {}
+
+  /** Campos dos modelos escolhidos, juntando os de mesmo rótulo e tipo. */
+  async mergedFields(
+    ids: string[],
+    currentUser: AuthenticatedUser,
+  ): Promise<MergedField[]> {
+    const templates = await this.loadTemplates(ids, currentUser.companyId);
+    return mergeFields(
+      templates.map((template) => ({
+        fields: template.versions[0].fields as TermField[],
+      })),
+    );
+  }
+
+  async preview(dto: PreviewTermsDto, currentUser: AuthenticatedUser) {
+    const { terms } = await this.prepare(dto, currentUser);
+    return terms.map(({ templateId, title, subtitle, body, checkItems }) => ({
+      templateId,
+      title,
+      subtitle,
+      body,
+      checkItems,
+    }));
+  }
+
+  async send(
+    dto: SendTermsDto,
+    currentUser: AuthenticatedUser,
+    ip?: string,
+    userAgent?: string,
+  ) {
+    const prepared = await this.prepare(dto, currentUser);
+    const batchId = randomUUID();
+
+    // Todos os documentos, auditorias e (com signNow) assinaturas ou nenhum.
+    const documents = await this.prisma.$transaction(async (tx) => {
+      const created: { id: string; title: string; status: string }[] = [];
+      for (const term of prepared.terms) {
+        const content = JSON.stringify({
+          body: term.body,
+          checkItems: term.checkItems,
+          fieldValues: prepared.fieldValues,
+          client: prepared.client,
+          professional: prepared.professional,
+        });
+        const document = await tx.termDocument.create({
+          data: {
+            companyId: currentUser.companyId,
+            clientId: dto.clientId,
+            professionalId: dto.professionalId,
+            templateVersionId: term.templateVersionId,
+            batchId,
+            title: term.title,
+            subtitle: term.subtitle,
+            content: this.cryptoService.encrypt(content),
+            sentById: currentUser.id,
+          },
+          select: { id: true, title: true, status: true },
+        });
+        await this.auditService.record(
+          {
+            companyId: currentUser.companyId,
+            userId: currentUser.id,
+            action: AuditAction.TERM_SENT,
+            entityType: "TERM",
+            entityId: document.id,
+            clientId: dto.clientId,
+            ip,
+          },
+          tx,
+        );
+        const status = dto.signNow
+          ? await this.signService.signAsProfessional(
+              tx,
+              document.id,
+              currentUser,
+              ip,
+              userAgent,
+            )
+          : document.status;
+        created.push({ id: document.id, title: document.title, status });
+      }
+      return created;
+    });
+
+    return { batchId, documents };
+  }
+
+  /**
+   * Valida na ordem do envio e preenche o texto de cada modelo. Compartilhado
+   * pela prévia e pelo envio: a prévia mostra exatamente o que será gravado.
+   */
+  private async prepare(
+    dto: PreviewTermsDto,
+    currentUser: AuthenticatedUser,
+  ): Promise<Prepared> {
+    const { companyId } = currentUser;
+
+    const client = await this.loadPerson(
+      dto.clientId,
+      companyId,
+      PeopleType.CLIENT,
+      "Cliente não encontrado",
+    );
+    const professional = await this.loadPerson(
+      dto.professionalId,
+      companyId,
+      PeopleType.PROFESSIONAL,
+      "Profissional não encontrado",
+    );
+    const templates = await this.loadTemplates(dto.templateIds, companyId);
+
+    // O termo é assinado e conferido pelo CPF e pela data de nascimento.
+    if (!client.document || !client.birthDate) {
+      throw new BadRequestException(
+        "Cadastre o CPF e a data de nascimento do cliente antes de enviar",
+      );
+    }
+
+    const merged = mergeFields(
+      templates.map((t) => ({ fields: t.versions[0].fields as TermField[] })),
+    );
+    const fieldValues: Record<string, string> = {};
+    for (const field of merged) {
+      fieldValues[field.mergeKey] = (
+        dto.fieldValues[field.mergeKey] ?? ""
+      ).trim();
+    }
+
+    const empty = merged.filter((f) => f.required && !fieldValues[f.mergeKey]);
+    if (empty.length > 0) {
+      throw new BadRequestException(
+        `Preencha: ${empty.map((f) => f.label).join(", ")}`,
+      );
+    }
+    const badDates = merged.filter(
+      (f) =>
+        f.type === "DATE" &&
+        fieldValues[f.mergeKey] &&
+        !isValidDate(fieldValues[f.mergeKey]),
+    );
+    if (badDates.length > 0) {
+      throw new BadRequestException(
+        `Data inválida: ${badDates.map((f) => f.label).join(", ")}`,
+      );
+    }
+
+    const company = await this.prisma.company.findUniqueOrThrow({
+      where: { id: companyId },
+      ...companyArgs,
+    });
+    const [address] = company.addresses;
+    const values = resolveVariables({
+      client: {
+        name: client.name,
+        document: client.document,
+        birthDate: client.birthDate,
+        phone: client.principalContact?.phone ?? null,
+        email: client.principalContact?.email ?? null,
+        address: client.principalAddress
+          ? formatAddress(client.principalAddress)
+          : null,
+      },
+      company: {
+        name: company.fantasyName ?? company.corporateReason,
+        document: company.document,
+        phone: company.contacts[0]?.phone ?? null,
+        address: address ? formatAddress(address) : null,
+        city: address
+          ? `${address.city.name}/${address.city.state.acronym}`
+          : null,
+      },
+      professional: {
+        name: professional.name,
+        registration: professional.professionalRegistration,
+      },
+      now: new Date(),
+      timeZone: company.timezone,
+    });
+
+    // Antes de preencher: fillTermDoc troca variável sem valor por "—".
+    const missing = new Set<string>();
+    for (const template of templates) {
+      for (const key of missingVariables(
+        template.versions[0].body as unknown as TermDoc,
+        values,
+      )) {
+        missing.add(TERM_VARIABLE_LABELS[key]);
+      }
+    }
+    if (missing.size > 0) {
+      throw new BadRequestException(
+        `Falta no cadastro: ${[...missing].join(", ")}`,
+      );
+    }
+
+    const terms = templates.map((template): PreparedTerm => {
+      const version = template.versions[0];
+      return {
+        templateId: template.id,
+        templateVersionId: version.id,
+        title: version.title,
+        subtitle: version.subtitle,
+        body: fillTermDoc(
+          version.body as unknown as TermDoc,
+          values,
+          // fillTermDoc procura o valor de cada campo por mergeKeyOf.
+          fieldValues,
+          version.fields as TermField[],
+        ),
+        checkItems: version.checkItems as CheckItem[],
+      };
+    });
+
+    return {
+      terms,
+      fieldValues,
+      client: {
+        name: client.name,
+        document: client.document,
+        birthDate: client.birthDate.toISOString().slice(0, 10),
+      },
+      professional: {
+        name: professional.name,
+        registration: professional.professionalRegistration,
+      },
+    };
+  }
+
+  /** Pessoa da empresa, ativa e do tipo esperado; senão 404 com a mensagem dada. */
+  private async loadPerson(
+    id: string,
+    companyId: string,
+    type: PeopleType,
+    notFound: string,
+  ) {
+    let person: Awaited<ReturnType<PeopleService["findDetail"]>>;
+    try {
+      person = await this.peopleService.findDetail(id, companyId);
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        throw new NotFoundException(notFound);
+      }
+      throw error;
+    }
+    if (person.type !== type || person.deletedAt) {
+      throw new NotFoundException(notFound);
+    }
+    return person;
+  }
+
+  /** Modelos ativos da empresa, na ordem pedida, com a versão vigente. */
+  private async loadTemplates(ids: string[], companyId: string) {
+    const found = await this.prisma.termTemplate.findMany({
+      where: { id: { in: ids }, companyId, isActive: true },
+      select: {
+        id: true,
+        versions: {
+          orderBy: { version: "desc" },
+          take: 1,
+          select: {
+            id: true,
+            title: true,
+            subtitle: true,
+            body: true,
+            fields: true,
+            checkItems: true,
+          },
+        },
+      },
+    });
+    const byId = new Map(found.map((template) => [template.id, template]));
+    const ordered = ids.map((id) => byId.get(id));
+    if (ordered.some((template) => !template?.versions[0])) {
+      throw new NotFoundException(NOT_FOUND_TEMPLATE);
+    }
+    return ordered as NonNullable<(typeof ordered)[number]>[];
+  }
+}

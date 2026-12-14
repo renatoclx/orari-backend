@@ -16,8 +16,10 @@ import { Feature } from "../../common/decorators/feature.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
 import type { AuthenticatedUser } from "../../common/interfaces/authenticated-user.interface";
 import { CreateTermTemplateDto } from "./dto/create-term-template.dto";
+import { MergedFieldsQueryDto } from "./dto/merged-fields-query.dto";
 import { FindTermTemplatesQueryDto } from "./dto/find-term-templates-query.dto";
 import { UpdateTermTemplateDto } from "./dto/update-term-template.dto";
+import { TermSendService } from "./term-send.service";
 import { TermTemplateService } from "./term-template.service";
 
 // Modelos são do ADMIN (todas as rotas). Sem DELETE: o modelo é inativado por isActive.
@@ -27,7 +29,10 @@ import { TermTemplateService } from "./term-template.service";
 @Roles(UserType.ADMIN)
 @Controller("term-templates")
 export class TermTemplateController {
-  constructor(private readonly templateService: TermTemplateService) {}
+  constructor(
+    private readonly templateService: TermTemplateService,
+    private readonly sendService: TermSendService,
+  ) {}
 
   @Post()
   create(
@@ -44,6 +49,16 @@ export class TermTemplateController {
     @CurrentUser() currentUser: AuthenticatedUser,
   ) {
     return this.templateService.findAll(query, currentUser);
+  }
+
+  // Antes de ":id": a rota fixa não pode ser lida como um id. Serve ao envio, por isso "terms".
+  @Get("merged-fields")
+  @Feature("terms")
+  mergedFields(
+    @Query() query: MergedFieldsQueryDto,
+    @CurrentUser() currentUser: AuthenticatedUser,
+  ) {
+    return this.sendService.mergedFields(query.ids, currentUser);
   }
 
   @Get(":id")

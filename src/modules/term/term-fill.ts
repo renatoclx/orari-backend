@@ -173,9 +173,9 @@ export function fillTermDoc(
       return {
         ...block,
         content: block.content?.map(fillInline),
-      } as TermBlock;
+      };
     }
-    return { ...block, content: block.content.map(fillBlock) } as TermBlock;
+    return { ...block, content: block.content.map(fillBlock) };
   };
 
   return { type: "doc", content: doc.content.map(fillBlock) };
