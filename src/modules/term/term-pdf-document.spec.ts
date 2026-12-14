@@ -202,7 +202,7 @@ describe("buildTermPdf", () => {
       "Identidade do cliente conferida por CPF e data de nascimento",
     );
     expect(text).toContain(
-      "O código SHA-256 deste arquivo fica registrado no Orari; qualquer alteração no arquivo muda o código.",
+      "O código deste arquivo está registrado. Qualquer alteração no arquivo mudará seu código.",
     );
   });
 

@@ -214,12 +214,12 @@ function receipt(input: TermPdfInput): Content[] {
       },
       row("Quem", partyOf(signature.role)),
       row("Quando", formatDateTime(signature.signedAt, timeZone)),
-      row("Como", METHOD_LABELS[signature.method]),
+      row("Forma de assinatura", METHOD_LABELS[signature.method]),
       row("Tipo de assinatura", STYLE_LABELS[signature.style]),
       ...(signature.ip ? [row("IP", signature.ip)] : []),
       ...(signature.userAgent ? [row("Aparelho", signature.userAgent)] : []),
       ...(signature.panelUserName
-        ? [row("Usuário do painel", signature.panelUserName)]
+        ? [row("Usuário(a) da plataforma", signature.panelUserName)]
         : []),
     ]),
     {
@@ -227,7 +227,7 @@ function receipt(input: TermPdfInput): Content[] {
       margin: [0, 14, 0, 6],
     },
     {
-      text: "O código SHA-256 deste arquivo fica registrado no Orari; qualquer alteração no arquivo muda o código.",
+      text: "O código deste arquivo está registrado. Qualquer alteração no arquivo mudará seu código.",
       italics: true,
       fontSize: 9,
     },
