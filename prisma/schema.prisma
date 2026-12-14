@@ -1978,3 +1978,28 @@ model TermTemplateVersion {
   @@unique([templateId, version])
   @@map("term_template_versions")
 }
+
+enum BackgroundJobStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+}
+
+// Fila genérica de tarefas em segundo plano (ex.: gerar PDF de termo). Fica no
+// Postgres para a tarefa nascer na mesma transação do dado que a originou.
+model BackgroundJob {
+  id        String              @id @default(uuid())
+  type      String
+  payload   Json
+  status    BackgroundJobStatus @default(PENDING)
+  attempts  Int                 @default(0)
+  // Quando a tarefa pode rodar; as novas tentativas empurram essa data.
+  runAt     DateTime            @default(now())
+  lastError String?
+  createdAt DateTime            @default(now())
+  updatedAt DateTime?           @updatedAt
+
+  @@index([status, runAt])
+  @@map("background_jobs")
+}

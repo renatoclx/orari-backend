@@ -26,6 +26,7 @@ import { RecurringAppointmentModule } from "./modules/recurring-appointment/recu
 import { ServiceModule } from "./modules/service/service.module";
 import { StateModule } from "./modules/state/state.module";
 import { PrismaModule } from "./prisma/prisma.module";
+import { JobsModule } from "./common/jobs/jobs.module";
 import { ScheduleModule } from "@nestjs/schedule";
 import { EventEmitterModule } from "@nestjs/event-emitter";
 import { AutoMessageModule } from "./modules/auto-message/auto-message.module";
@@ -59,6 +60,7 @@ import { MailModule } from "./modules/mail/mail.module";
       validate: validateEnv,
     }),
     PrismaModule,
+    JobsModule,
     AuditModule,
     AnamnesisModule,
     TermModule,
