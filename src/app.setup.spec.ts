@@ -16,6 +16,7 @@ const PHOTO = "/uploads/people/3f2b8c1e-1d2a-4b5c-9e8f-0a1b2c3d4e5f.jpg";
 const LOGO = "/uploads/companies/3f2b8c1e-1d2a-4b5c-9e8f-0a1b2c3d4e5f.png";
 const ANAMNESIS_IMAGE =
   "/uploads/anamnesis/3f2b8c1e-1d2a-4b5c-9e8f-0a1b2c3d4e5f.bin";
+const TERM_PDF = "/uploads/terms/3f2b8c1e-1d2a-4b5c-9e8f-0a1b2c3d4e5f.pdf.bin";
 
 // Rota mínima: devolve o IP que a API enxerga, para testar o trust proxy.
 @Controller()
@@ -176,7 +177,7 @@ describe("configureApp", () => {
     const startWithFiles = async () => {
       root = await mkdtemp(join(tmpdir(), "orari-gate-"));
       process.env.UPLOADS_DIR = root;
-      for (const path of [PHOTO, LOGO, ANAMNESIS_IMAGE]) {
+      for (const path of [PHOTO, LOGO, ANAMNESIS_IMAGE, TERM_PDF]) {
         const file = join(root, path.replace("/uploads/", ""));
         await mkdir(join(file, ".."), { recursive: true });
         await writeFile(file, "img");
@@ -222,6 +223,13 @@ describe("configureApp", () => {
 
       await http.get(ANAMNESIS_IMAGE).expect(403);
       await http.get(signUploadPath(ANAMNESIS_IMAGE, JWT_SECRET)).expect(403);
+    });
+
+    it("nunca entrega os PDFs dos termos, nem com assinatura (403)", async () => {
+      const http = await startWithFiles();
+
+      await http.get(TERM_PDF).expect(403);
+      await http.get(signUploadPath(TERM_PDF, JWT_SECRET)).expect(403);
     });
 
     it("serve a logo sem assinatura", async () => {

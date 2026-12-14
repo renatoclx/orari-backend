@@ -38,6 +38,7 @@ const CLINICAL_ONLY_KEYS = [
   "anamnesis-audit",
   "class-groups",
   "term-templates",
+  "terms",
 ];
 // No Essencial, Contas a receber é só para ver (o Dashboard e o Financeiro
 // precisam ler os pagamentos; a gestão das contas é do Plus em diante).

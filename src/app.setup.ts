@@ -21,8 +21,8 @@ type Env = Record<string, string | undefined>;
 // aparecem no portal e no login. Todo o resto exige link assinado.
 const PUBLIC_UPLOAD_FOLDERS = new Set(["companies"]);
 // Pastas que o /uploads nunca entrega, nem com link assinado: as fotos da
-// anamnese só saem pela API, que confere o acesso e decifra.
-const BLOCKED_UPLOAD_FOLDERS = new Set(["anamnesis"]);
+// anamnese e os PDFs dos termos só saem pela API, que confere o acesso e decifra.
+const BLOCKED_UPLOAD_FOLDERS = new Set(["anamnesis", "terms"]);
 
 /**
  * Porteiro do /uploads, antes dos arquivos estáticos: a foto privada só sai com

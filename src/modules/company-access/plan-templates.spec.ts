@@ -68,4 +68,21 @@ describe("planFeatureAccessRows", () => {
       expect(keys).not.toContain("term-templates");
     }
   });
+
+  it("termos enviados: só no Clinical (com as quatro ações)", () => {
+    const clinical = planFeatureAccessRows("CLINICAL").find(
+      (row) => row.feature === "terms",
+    );
+    expect(clinical).toEqual({
+      feature: "terms",
+      canView: true,
+      canEdit: true,
+      canCreate: true,
+      canRemove: true,
+    });
+    for (const plan of ["PLUS", "ESSENTIAL"] as const) {
+      const keys = planFeatureAccessRows(plan).map((row) => row.feature);
+      expect(keys).not.toContain("terms");
+    }
+  });
 });

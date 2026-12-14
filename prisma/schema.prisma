@@ -48,6 +48,9 @@ model User {
   agendaBlocks              AgendaBlock[]
   anamnesisTemplateVersions AnamnesisTemplateVersion[]
   termTemplateVersions      TermTemplateVersion[]
+  termsSent                 TermDocument[]               @relation("TermSentBy")
+  termsCancelled            TermDocument[]               @relation("TermCancelledBy")
+  termsRevoked              TermDocument[]               @relation("TermRevokedBy")
   anamnesisEntries          AnamnesisEntry[]
   anamnesisImagesUploaded   AnamnesisImage[]             @relation("AnamnesisImageUploadedBy")
   anamnesisImagesRemoved    AnamnesisImage[]             @relation("AnamnesisImageRemovedBy")
@@ -206,6 +209,7 @@ model Company {
   auditLogs             AuditLog[]
   anamnesisTemplates    AnamnesisTemplate[]
   termTemplates         TermTemplate[]
+  termDocuments         TermDocument[]
   anamneses             Anamnesis[]
   anamnesisImages       AnamnesisImage[]
   appointments          Appointment[]
@@ -253,6 +257,8 @@ model People {
   profession               String?
   // Conselho e número, ex.: Coren 228.054; vai sob a assinatura nos termos.
   professionalRegistration String?
+  // "Minha assinatura" do profissional: PNG em data URL, cifrado (AES-256-GCM).
+  signatureImage           String?
   type                     PeopleType
   companyId                String
   createdAt                DateTime   @default(now())
@@ -303,6 +309,8 @@ model People {
   anamnesisEntriesAsAuthor    AnamnesisEntry[]       @relation("AnamnesisEntryProfessional")
   classGroupsAsProfessional   ClassGroup[]
   classSessionsAsProfessional ClassSession[]
+  termsAsClient               TermDocument[]         @relation("TermClient")
+  termsAsProfessional         TermDocument[]         @relation("TermProfessional")
 
   // Parcial: um registro excluído logicamente não bloqueia o reuso do documento.
   // Pessoas sem documento não entram em conflito entre si.
@@ -831,6 +839,11 @@ enum AuditAction {
   ANAMNESIS_TEMPLATE_UPDATED
   TERM_TEMPLATE_CREATED
   TERM_TEMPLATE_UPDATED
+  TERM_SENT
+  TERM_SIGNED
+  TERM_CANCELLED
+  TERM_REVOKED
+  TERM_PDF_DOWNLOADED
   ANAMNESIS_VIEWED
   ANAMNESIS_LISTED
   ANAMNESIS_ENTRY_CREATED
@@ -1974,9 +1987,98 @@ model TermTemplateVersion {
   template  TermTemplate @relation(fields: [templateId], references: [id])
   createdBy User         @relation(fields: [createdById], references: [id])
 
+  documents TermDocument[]
+
   // Também barra duas edições simultâneas que gerariam o mesmo número de versão.
   @@unique([templateId, version])
   @@map("term_template_versions")
+}
+
+enum TermStatus {
+  AWAITING_BOTH
+  AWAITING_PROFESSIONAL
+  AWAITING_CLIENT
+  SIGNED
+  REVOKED
+  CANCELLED
+}
+
+enum TermSignerRole {
+  PROFESSIONAL
+  CLIENT
+}
+
+enum TermSignMethod {
+  PANEL
+  IN_PERSON
+}
+
+// Termo enviado a um cliente. O texto preenchido é congelado no envio (nada é
+// relido do modelo ou do cadastro depois) e guardado cifrado.
+model TermDocument {
+  id                String     @id @default(uuid())
+  companyId         String
+  clientId          String
+  professionalId    String
+  templateVersionId String
+  // Une os termos enviados juntos numa mesma ação de envio.
+  batchId           String
+  status            TermStatus @default(AWAITING_BOTH)
+  title             String
+  subtitle          String?
+  // Cifrado (AES-256-GCM): JSON { body, checkItems, fieldValues,
+  // client: { name, document, birthDate }, professional: { name, registration } }.
+  content           String
+  sentById          String
+  sentAt            DateTime   @default(now())
+  // Erros seguidos na conferência do cliente (CPF e nascimento) e o bloqueio.
+  clientAttempts    Int        @default(0)
+  clientLockedUntil DateTime?
+  cancelledAt       DateTime?
+  cancelledById     String?
+  cancelReason      String?
+  revokedAt         DateTime?
+  revokedById       String?
+  revokeReason      String?
+  // PDF final (imutável): hash do arquivo cifrado em disco e quando foi gerado.
+  pdfSha256         String?
+  pdfGeneratedAt    DateTime?
+  createdAt         DateTime   @default(now())
+
+  company         Company             @relation(fields: [companyId], references: [id])
+  client          People              @relation("TermClient", fields: [clientId], references: [id])
+  professional    People              @relation("TermProfessional", fields: [professionalId], references: [id])
+  templateVersion TermTemplateVersion @relation(fields: [templateVersionId], references: [id])
+  sentBy          User                @relation("TermSentBy", fields: [sentById], references: [id])
+  cancelledBy     User?               @relation("TermCancelledBy", fields: [cancelledById], references: [id])
+  revokedBy       User?               @relation("TermRevokedBy", fields: [revokedById], references: [id])
+  signatures      TermSignature[]
+
+  @@index([companyId, status])
+  @@index([clientId])
+  @@index([batchId])
+  @@map("term_documents")
+}
+
+// Uma assinatura por papel em cada termo.
+model TermSignature {
+  id           String         @id @default(uuid())
+  documentId   String
+  role         TermSignerRole
+  method       TermSignMethod
+  // PNG em data URL, cifrado.
+  image        String
+  signedAt     DateTime       @default(now())
+  ip           String?
+  userAgent    String?
+  // Usuário do painel logado no momento (na assinatura presencial do cliente também).
+  panelUserId  String?
+  checkedItems Json?
+
+  document TermDocument @relation(fields: [documentId], references: [id])
+
+  @@unique([documentId, role])
+  @@map("term_signatures")
 }
 
 enum BackgroundJobStatus {

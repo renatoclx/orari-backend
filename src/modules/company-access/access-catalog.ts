@@ -32,6 +32,7 @@ export const FEATURE_KEYS = [
   "anamnesis-templates",
   "anamnesis-audit",
   "term-templates",
+  "terms",
   "class-groups",
   "settings",
   "client-portal",
@@ -118,6 +119,9 @@ export const FEATURE_CATALOG: readonly FeatureDefinition[] = [
   { key: "anamnesis-templates", actions: ALL },
   { key: "anamnesis-audit", actions: ["view"] },
   { key: "term-templates", actions: ALL },
+  // Termos enviados: Visualiza = listar, ver e baixar; Cria = enviar; Edita = assinar;
+  // Exclui = cancelar e registrar revogação.
+  { key: "terms", actions: ALL, requiresView: ["clients", "professionals"] },
   { key: "class-groups", actions: ALL, requiresView: BASE_REGISTRIES },
   { key: "settings", actions: ["view", "edit"] },
   // Portal do cliente: Visualiza = portal disponível à clínica; Edita = mudar as regras dele.
@@ -191,6 +195,7 @@ const DEFAULT_OFF: readonly string[] = [
   "class-groups",
   // Modelos de termo: só no Clinical, liberados pelo SUPER_ADMIN.
   "term-templates",
+  "terms",
   // O SUPER_ADMIN libera o portal e as mensagens a quem contratar.
   "client-portal",
   "messages",
