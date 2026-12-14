@@ -60,6 +60,8 @@ export type TermDetail = TermListItem & {
   }[];
   cancelReason: string | null;
   revokeReason: string | null;
+  // Revogado pelo próprio cliente no app (sem usuário nem motivo).
+  revokedByClient: boolean;
   cancelledAt: Date | null;
   revokedAt: Date | null;
   canSignAsProfessional: boolean;
@@ -87,6 +89,7 @@ const detailSelect = {
   content: true,
   cancelReason: true,
   revokeReason: true,
+  revokedByClient: true,
   cancelledAt: true,
   revokedAt: true,
   signatures: {
@@ -241,6 +244,7 @@ export class TermDocumentService {
       })),
       cancelReason: document.cancelReason,
       revokeReason: document.revokeReason,
+      revokedByClient: document.revokedByClient,
       cancelledAt: document.cancelledAt,
       revokedAt: document.revokedAt,
       // Mesma regra do serviço de assinatura: só o profissional do termo, enquanto falta a dele.
@@ -317,6 +321,55 @@ export class TermDocumentService {
     ip?: string,
   ): Promise<TermDetail> {
     return this.close("revoke", id, reason, currentUser, ip);
+  }
+
+  /**
+   * Revogação pelo cliente no app (a posse do termo já foi conferida pela
+   * conta). Mesma regra e mesmo update guardado da revogação do painel: se o
+   * painel revogar no mesmo instante, só um grava e o outro recebe 409.
+   */
+  async revokeByClient(
+    id: string,
+    owner: { companyId: string; clientAccountId: string },
+    ip?: string,
+  ): Promise<void> {
+    const closing = CLOSINGS.revoke;
+    await this.prisma.$transaction(async (tx) => {
+      const document = await tx.termDocument.findFirst({
+        where: { id, companyId: owner.companyId },
+        select: { id: true, status: true, clientId: true },
+      });
+      if (!document) throw new NotFoundException(NOT_FOUND);
+      if (!closing.allowed(document.status)) {
+        throw new ConflictException(closing.refusal);
+      }
+
+      const { count } = await tx.termDocument.updateMany({
+        where: { id: document.id, status: document.status },
+        data: {
+          status: TermStatus.REVOKED,
+          revokedAt: new Date(),
+          revokedByClient: true,
+          revokedById: null,
+          revokeReason: null,
+        },
+      });
+      if (count === 0) throw new ConflictException(closing.refusal);
+
+      await this.auditService.record(
+        {
+          companyId: owner.companyId,
+          userId: null,
+          clientAccountId: owner.clientAccountId,
+          action: closing.action,
+          entityType: "TERM",
+          entityId: document.id,
+          clientId: document.clientId,
+          ip,
+        },
+        tx,
+      );
+    });
   }
 
   /**

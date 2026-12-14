@@ -4,6 +4,7 @@ import { StorageModule } from "../../common/storage/storage.module";
 import { AppointmentModule } from "../appointment/appointment.module";
 import { CompanyAccessModule } from "../company-access/company-access.module";
 import { PeopleModule } from "../people/people.module";
+import { TermModule } from "../term/term.module";
 import { MessageSenderService } from "./message-sender.service";
 import {
   PortalAccessLinkController,
@@ -27,6 +28,7 @@ import { PortalProfileService } from "./portal-profile.service";
 import { PortalPushController } from "./portal-push.controller";
 import { PortalPushService } from "./portal-push.service";
 import { ClientNotifierModule } from "./client-notifier.module";
+import { PortalTermsController } from "./portal-terms.controller";
 import { PortalSettingsController } from "./portal-settings.controller";
 import { PortalSettingsService } from "./portal-settings.service";
 
@@ -38,6 +40,7 @@ import { PortalSettingsService } from "./portal-settings.service";
     AppointmentModule,
     StorageModule,
     ClientNotifierModule,
+    TermModule,
   ],
   controllers: [
     PortalAccountController,
@@ -49,6 +52,7 @@ import { PortalSettingsService } from "./portal-settings.service";
     PortalDirectoryController,
     PortalSettingsController,
     PortalPushController,
+    PortalTermsController,
   ],
   providers: [
     PortalAuthService,

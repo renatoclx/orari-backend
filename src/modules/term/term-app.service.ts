@@ -48,6 +48,7 @@ const select = {
   content: true,
   client: { select: { name: true } },
   company: { select: { fantasyName: true, corporateReason: true } },
+  revokedAt: true,
   signatures: { select: { role: true, checkedItems: true } },
 } satisfies Prisma.TermDocumentSelect;
 
@@ -88,6 +89,18 @@ export class TermAppService {
     owner: Prisma.TermDocumentWhereInput,
     signerProfessionalId: string | null,
   ): Promise<AppTermDetail> {
+    // revokedAt só interessa ao app do cliente: a resposta do profissional não muda.
+    const full = await this.findOneFull(id, owner, signerProfessionalId);
+    delete (full as Partial<typeof full>).revokedAt;
+    return full;
+  }
+
+  /** Como `findOne`, mais a data da revogação (usada pelo app do cliente). */
+  async findOneFull(
+    id: string,
+    owner: Prisma.TermDocumentWhereInput,
+    signerProfessionalId: string | null,
+  ): Promise<AppTermDetail & { revokedAt: Date | null }> {
     const row = await this.prisma.termDocument.findFirst({
       where: { ...owner, id },
       select,
@@ -111,6 +124,7 @@ export class TermAppService {
         !professionalSigned &&
         PENDING_FOR_PROFESSIONAL.includes(row.status),
       cancelled: row.status === TermStatus.CANCELLED,
+      revokedAt: row.revokedAt,
     };
   }
 

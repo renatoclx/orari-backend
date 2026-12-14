@@ -355,6 +355,69 @@ describe("TermPdfService", () => {
       );
     });
 
+    describe("downloadForAccount", () => {
+      const ctx = { companyId: COMPANY_ID, clientAccountId: "account-1" };
+
+      it("com PDF: devolve os bytes e audita com a conta, sem usuário", async () => {
+        const bytes = Buffer.from("%PDF-1.7 ok");
+        prismaMock.termDocument.findFirst.mockResolvedValue({
+          id: DOCUMENT_ID,
+          clientId: "client-1",
+          status: "SIGNED",
+          pdfGeneratedAt: new Date(),
+        });
+        fileMock.read.mockResolvedValue(bytes);
+
+        const result = await service.downloadForAccount(
+          DOCUMENT_ID,
+          ctx,
+          "2.2.2.2",
+        );
+
+        expect(result).toBe(bytes);
+        expect(auditMock.record).toHaveBeenCalledWith(
+          expect.objectContaining({
+            companyId: COMPANY_ID,
+            userId: null,
+            clientAccountId: "account-1",
+            action: "TERM_PDF_DOWNLOADED",
+            entityId: DOCUMENT_ID,
+            clientId: "client-1",
+            ip: "2.2.2.2",
+          }),
+        );
+      });
+
+      it("PDF não pronto: 409 sem auditar", async () => {
+        prismaMock.termDocument.findFirst.mockResolvedValue({
+          id: DOCUMENT_ID,
+          clientId: "client-1",
+          status: "SIGNED",
+          pdfGeneratedAt: null,
+        });
+
+        await expect(
+          service.downloadForAccount(DOCUMENT_ID, ctx),
+        ).rejects.toBeInstanceOf(ConflictException);
+        expect(auditMock.record).not.toHaveBeenCalled();
+      });
+
+      it("aguardando assinatura: 409 de não assinado", async () => {
+        prismaMock.termDocument.findFirst.mockResolvedValue({
+          id: DOCUMENT_ID,
+          clientId: "client-1",
+          status: "AWAITING_CLIENT",
+          pdfGeneratedAt: null,
+        });
+
+        await expect(
+          service.downloadForAccount(DOCUMENT_ID, ctx),
+        ).rejects.toThrow(
+          new ConflictException("Este termo ainda não foi assinado"),
+        );
+      });
+    });
+
     it("termo de outra empresa ou inexistente: 404", async () => {
       prismaMock.termDocument.findFirst.mockResolvedValue(null);
 

@@ -218,13 +218,37 @@ export class TermPdfService implements OnModuleInit {
   }
 
   /** Bytes do PDF pronto; antes disso (ou com o arquivo ausente), 409. */
-  async download(
+  download(
     id: string,
     currentUser: AuthenticatedUser,
     ip?: string,
   ): Promise<Buffer> {
+    return this.deliver(id, currentUser.companyId, ip, {
+      userId: currentUser.id,
+    });
+  }
+
+  /** Mesmo PDF para o cliente no app (posse já conferida); audita com a conta. */
+  downloadForAccount(
+    id: string,
+    owner: { companyId: string; clientAccountId: string },
+    ip?: string,
+  ): Promise<Buffer> {
+    return this.deliver(id, owner.companyId, ip, {
+      userId: null,
+      clientAccountId: owner.clientAccountId,
+    });
+  }
+
+  // Leitura e 409 iguais para o painel e para o app; só quem audita muda.
+  private async deliver(
+    id: string,
+    companyId: string,
+    ip: string | undefined,
+    actor: { userId: string | null; clientAccountId?: string },
+  ): Promise<Buffer> {
     const document = await this.prisma.termDocument.findFirst({
-      where: { id, companyId: currentUser.companyId },
+      where: { id, companyId },
       select: { id: true, clientId: true, status: true, pdfGeneratedAt: true },
     });
     if (!document) throw new NotFoundException("Termo não encontrado");
@@ -243,8 +267,8 @@ export class TermPdfService implements OnModuleInit {
     }
 
     await this.auditService.record({
-      companyId: currentUser.companyId,
-      userId: currentUser.id,
+      companyId,
+      ...actor,
       action: AuditAction.TERM_PDF_DOWNLOADED,
       entityType: "TERM",
       entityId: document.id,

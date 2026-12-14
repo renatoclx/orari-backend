@@ -572,4 +572,71 @@ describe("TermDocumentService", () => {
       },
     );
   });
+  describe("revokeByClient", () => {
+    const ctx = { companyId: COMPANY_ID, clientAccountId: "account-1" };
+
+    it("termo assinado: REVOKED por cliente, sem usuário nem motivo, e audita com a conta", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue(
+        row({ status: "SIGNED" }),
+      );
+
+      await service.revokeByClient("doc-1", ctx, "10.0.0.1");
+
+      expect(prismaMock.termDocument.updateMany).toHaveBeenCalledWith({
+        where: { id: "doc-1", status: "SIGNED" },
+        data: {
+          status: "REVOKED",
+          revokedAt: expect.any(Date) as unknown,
+          revokedByClient: true,
+          revokedById: null,
+          revokeReason: null,
+        },
+      });
+      expect(auditMock.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          companyId: COMPANY_ID,
+          userId: null,
+          clientAccountId: "account-1",
+          action: "TERM_REVOKED",
+          entityId: "doc-1",
+          clientId: "client-1",
+          ip: "10.0.0.1",
+        }),
+        prismaMock,
+      );
+    });
+
+    it.each(["AWAITING_BOTH", "AWAITING_PROFESSIONAL", "CANCELLED", "REVOKED"])(
+      "termo %s: 409 sem mudar nada",
+      async (status) => {
+        prismaMock.termDocument.findFirst.mockResolvedValue(row({ status }));
+
+        await expect(service.revokeByClient("doc-1", ctx)).rejects.toThrow(
+          new ConflictException("Só um termo assinado pode ser revogado"),
+        );
+        expect(prismaMock.termDocument.updateMany).not.toHaveBeenCalled();
+        expect(auditMock.record).not.toHaveBeenCalled();
+      },
+    );
+
+    it("corrida com o painel: quem perde o update guardado recebe 409 e não audita", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue(
+        row({ status: "SIGNED" }),
+      );
+      prismaMock.termDocument.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(service.revokeByClient("doc-1", ctx)).rejects.toThrow(
+        new ConflictException("Só um termo assinado pode ser revogado"),
+      );
+      expect(auditMock.record).not.toHaveBeenCalled();
+    });
+
+    it("termo de outra empresa: 404", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue(null);
+
+      await expect(service.revokeByClient("doc-1", ctx)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+  });
 });

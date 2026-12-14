@@ -8,6 +8,7 @@ import { ClientNotifierModule } from "../portal/client-notifier.module";
 import { MySignatureController } from "./my-signature.controller";
 import { MySignatureService } from "./my-signature.service";
 import { TermAppService } from "./term-app.service";
+import { TermClientAppService } from "./term-client-app.service";
 import { TermController } from "./term.controller";
 import { TermDocumentService } from "./term-document.service";
 import { TermFileStorage } from "./term-file-storage";
@@ -43,8 +44,14 @@ import { TermTemplateService } from "./term-template.service";
     TermPdfService,
     TermNotifyService,
     TermAppService,
+    TermClientAppService,
   ],
   // Os apps (profissional, e depois cliente) leem e assinam por estes serviços.
-  exports: [TermSignService, TermAppService, MySignatureService],
+  exports: [
+    TermSignService,
+    TermAppService,
+    TermClientAppService,
+    MySignatureService,
+  ],
 })
 export class TermModule {}

@@ -59,6 +59,7 @@ import { PortalAppointmentController } from "../portal/portal-appointment.contro
 import { PortalCatalogController } from "../portal/portal-catalog.controller";
 import { PortalDirectoryController } from "../portal/portal-directory.controller";
 import { PortalPushController } from "../portal/portal-push.controller";
+import { PortalTermsController } from "../portal/portal-terms.controller";
 import { PortalSettingsController } from "../portal/portal-settings.controller";
 import { RecurringAppointmentController } from "../recurring-appointment/recurring-appointment.controller";
 import { ServiceController } from "../service/service.controller";
@@ -83,6 +84,8 @@ const EXEMPT: Record<string, string> = {
     "vitrine pública do portal (só abre com o portal ligado e no plano)",
   PortalDirectoryController:
     "busca pública de estabelecimentos (só os de portal ligado, no plano e que escolheram aparecer)",
+  PortalTermsController:
+    "termos da conta do cliente no app (PortalAuthGuard); só dos locais com a funcionalidade terms, conferida no service",
   PortalPushController:
     "avisos do app e caixa de Avisos do cliente (PortalAuthGuard, token do portal)",
   CityController: "dado de referência (cidades)",
@@ -152,6 +155,7 @@ const CONTROLLERS: Controller[] = [
   PortalCatalogController,
   PortalDirectoryController,
   PortalPushController,
+  PortalTermsController,
   PortalSettingsController,
   PlanController,
   RecurringAppointmentController,
