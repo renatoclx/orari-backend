@@ -1,0 +1,212 @@
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+  OnModuleInit,
+} from "@nestjs/common";
+import { createHash } from "node:crypto";
+// O pdfmake exporta uma instância (module.exports); só o `import =` a mantém inteira.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+import pdfmake = require("pdfmake");
+import { Prisma } from "../../../generated/prisma/client";
+import { AuditAction } from "../../../generated/prisma/enums";
+import { JobRunner } from "../../common/jobs/job-runner";
+import { companyLogoDataUrl } from "../../common/pdf/company-logo";
+import { configurePdfFonts } from "../../common/pdf/pdf-fonts";
+import type { AuthenticatedUser } from "../../common/interfaces/authenticated-user.interface";
+import { LocalFileStorage } from "../../common/storage/local-file-storage.service";
+import { PrismaService } from "../../prisma/prisma.service";
+import { AnamnesisCryptoService } from "../anamnesis/anamnesis-crypto.service";
+import { formatAddress, formatPhone } from "../anamnesis/anamnesis-pdf-format";
+import { AuditService } from "../audit/audit.service";
+import { readFrozenContent } from "./term-frozen-content";
+import { TermFileStorage } from "./term-file-storage";
+import { buildTermPdf } from "./term-pdf-document";
+
+export const GENERATE_PDF_JOB = "term.generate-pdf";
+const NOT_READY =
+  "O documento ainda está sendo gerado. Tente de novo em instantes";
+
+// Tudo que o PDF precisa do termo; o texto sai do conteúdo congelado.
+const pdfSelect = {
+  id: true,
+  title: true,
+  subtitle: true,
+  sentAt: true,
+  pdfGeneratedAt: true,
+  content: true,
+  templateVersion: {
+    select: { version: true, template: { select: { name: true } } },
+  },
+  company: {
+    select: {
+      corporateReason: true,
+      fantasyName: true,
+      timezone: true,
+      logoUrl: true,
+      contacts: {
+        where: { isPrincipal: true, deletedAt: null },
+        select: { phone: true },
+        take: 1,
+      },
+      addresses: {
+        where: { isPrincipal: true, deletedAt: null },
+        select: {
+          cep: true,
+          street: true,
+          number: true,
+          complement: true,
+          neighborhood: true,
+          city: {
+            select: { name: true, state: { select: { acronym: true } } },
+          },
+        },
+        take: 1,
+      },
+    },
+  },
+  signatures: { orderBy: { signedAt: "asc" } },
+} satisfies Prisma.TermDocumentSelect;
+
+/**
+ * PDF do termo assinado: gerado uma vez, por tarefa em segundo plano, quando as
+ * duas assinaturas existem; o arquivo (cifrado) e o SHA-256 nunca mudam.
+ */
+@Injectable()
+export class TermPdfService implements OnModuleInit {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cryptoService: AnamnesisCryptoService,
+    private readonly auditService: AuditService,
+    private readonly files: TermFileStorage,
+    private readonly jobRunner: JobRunner,
+    private readonly logoStorage: LocalFileStorage,
+  ) {
+    configurePdfFonts();
+  }
+
+  onModuleInit(): void {
+    this.jobRunner.register({
+      type: GENERATE_PDF_JOB,
+      handle: (payload) => this.generate(String(payload.documentId)),
+    });
+  }
+
+  /**
+   * Tratador da tarefa. Idempotente (a tarefa pode rodar duas vezes): termo que
+   * já tem PDF não é tocado. Qualquer erro sobe, nada é registrado e a fila
+   * tenta de novo; o arquivo é gravado antes do registro no banco.
+   */
+  async generate(documentId: string): Promise<void> {
+    const document = await this.prisma.termDocument.findFirst({
+      where: { id: documentId },
+      select: pdfSelect,
+    });
+    if (!document || document.pdfGeneratedAt) return;
+    // Sem as duas assinaturas não há o que gerar (não deveria ter sido enfileirado).
+    if (document.signatures.length < 2) return;
+
+    const content = readFrozenContent(this.cryptoService, document.content);
+    const { company } = document;
+    const [address] = company.addresses;
+    const [contact] = company.contacts;
+    const checked = new Set(
+      document.signatures.flatMap(
+        (signature) => (signature.checkedItems as string[] | null) ?? [],
+      ),
+    );
+
+    const panelUserIds = [
+      ...new Set(
+        document.signatures
+          .map((signature) => signature.panelUserId)
+          .filter((id): id is string => !!id),
+      ),
+    ];
+    const panelUsers = panelUserIds.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: panelUserIds } },
+          select: { id: true, name: true },
+        })
+      : [];
+    const nameOf = new Map(panelUsers.map((user) => [user.id, user.name]));
+
+    const definition = buildTermPdf({
+      company: {
+        name: company.fantasyName ?? company.corporateReason,
+        logo: await companyLogoDataUrl(company.logoUrl, this.logoStorage),
+        address: address ? formatAddress(address) : null,
+        phone: contact?.phone ? formatPhone(contact.phone) : null,
+        city: address?.city.name ?? null,
+      },
+      title: document.title,
+      subtitle: document.subtitle,
+      body: content.body,
+      checkItems: content.checkItems.map((item) => ({
+        label: item.label,
+        checked: checked.has(item.key),
+      })),
+      client: {
+        name: content.client.name,
+        document: content.client.document,
+      },
+      professional: content.professional,
+      signatures: document.signatures.map((signature) => ({
+        role: signature.role,
+        image: this.cryptoService.decrypt(signature.image),
+        signedAt: signature.signedAt,
+        method: signature.method,
+        ip: signature.ip,
+        userAgent: signature.userAgent,
+        panelUserName: signature.panelUserId
+          ? (nameOf.get(signature.panelUserId) ?? null)
+          : null,
+      })),
+      documentId: document.id,
+      templateName: document.templateVersion.template.name,
+      templateVersion: document.templateVersion.version,
+      sentAt: document.sentAt,
+      timeZone: company.timezone,
+    });
+
+    const pdf = await pdfmake.createPdf(definition).getBuffer();
+    await this.files.save(document.id, pdf);
+    // Só registra com o arquivo já gravado; `pdfGeneratedAt: null` garante que
+    // uma execução concorrente não troque o hash de um PDF já registrado.
+    await this.prisma.termDocument.updateMany({
+      where: { id: document.id, pdfGeneratedAt: null },
+      data: {
+        pdfSha256: createHash("sha256").update(pdf).digest("hex"),
+        pdfGeneratedAt: new Date(),
+      },
+    });
+  }
+
+  /** Bytes do PDF pronto; antes disso (ou com o arquivo ausente), 409. */
+  async download(
+    id: string,
+    currentUser: AuthenticatedUser,
+    ip?: string,
+  ): Promise<Buffer> {
+    const document = await this.prisma.termDocument.findFirst({
+      where: { id, companyId: currentUser.companyId },
+      select: { id: true, clientId: true, pdfGeneratedAt: true },
+    });
+    if (!document) throw new NotFoundException("Termo não encontrado");
+    if (!document.pdfGeneratedAt) throw new ConflictException(NOT_READY);
+
+    const pdf = await this.files.read(document.id);
+    if (!pdf) throw new ConflictException(NOT_READY);
+
+    await this.auditService.record({
+      companyId: currentUser.companyId,
+      userId: currentUser.id,
+      action: AuditAction.TERM_PDF_DOWNLOADED,
+      entityType: "TERM",
+      entityId: document.id,
+      clientId: document.clientId,
+      ip,
+    });
+    return pdf;
+  }
+}

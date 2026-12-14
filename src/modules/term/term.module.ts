@@ -6,6 +6,8 @@ import { MySignatureController } from "./my-signature.controller";
 import { MySignatureService } from "./my-signature.service";
 import { TermController } from "./term.controller";
 import { TermDocumentService } from "./term-document.service";
+import { TermFileStorage } from "./term-file-storage";
+import { TermPdfService } from "./term-pdf.service";
 import { TermSendService } from "./term-send.service";
 import { TermSignService } from "./term-sign.service";
 import { TermTemplateController } from "./term-template.controller";
@@ -22,6 +24,8 @@ import { TermTemplateService } from "./term-template.service";
     TermSignService,
     TermDocumentService,
     MySignatureService,
+    TermFileStorage,
+    TermPdfService,
   ],
   exports: [TermSignService],
 })

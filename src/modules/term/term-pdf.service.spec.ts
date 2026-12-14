@@ -1,0 +1,266 @@
+import { ConflictException, NotFoundException } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { Test } from "@nestjs/testing";
+import { createHash } from "node:crypto";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  adminUser,
+  COMPANY_ID,
+} from "../../../test/fixtures/authenticated-users";
+import { JobRunner } from "../../common/jobs/job-runner";
+import { LocalFileStorage } from "../../common/storage/local-file-storage.service";
+import { PrismaService } from "../../prisma/prisma.service";
+import { AnamnesisCryptoService } from "../anamnesis/anamnesis-crypto.service";
+import { AuditService } from "../audit/audit.service";
+import { TermFileStorage } from "./term-file-storage";
+import { TermPdfService } from "./term-pdf.service";
+
+const crypto = new AnamnesisCryptoService({
+  getOrThrow: () => "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+} as unknown as ConfigService);
+
+const PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const DOCUMENT_ID = "6f1c2b0e-8a41-4d55-9c1a-0a5b2f3d4e5f";
+
+const frozen = {
+  body: {
+    type: "doc",
+    content: [
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Eu, " },
+          { type: "text", text: "Maria" },
+        ],
+      },
+    ],
+  },
+  checkItems: [{ key: "imagem", label: "Autorizo as imagens" }],
+  fieldValues: {},
+  client: { name: "Maria", document: "12345678901", birthDate: "1990-05-17" },
+  professional: { name: "Dra. Ana", registration: "Coren 1" },
+};
+
+const signature = (role: string, over: Record<string, unknown> = {}) => ({
+  role,
+  method: role === "CLIENT" ? "IN_PERSON" : "PANEL",
+  image: crypto.encrypt(PNG),
+  signedAt: new Date("2026-12-10T13:05:00Z"),
+  ip: "10.0.0.1",
+  userAgent: "Chrome",
+  panelUserId: "admin-1",
+  checkedItems: role === "CLIENT" ? ["imagem"] : null,
+  ...over,
+});
+
+const document = (over: Record<string, unknown> = {}) => ({
+  id: DOCUMENT_ID,
+  title: "Termo",
+  subtitle: null,
+  status: "SIGNED",
+  clientId: "client-1",
+  sentAt: new Date("2026-12-10T12:00:00Z"),
+  pdfGeneratedAt: null,
+  content: crypto.encrypt(JSON.stringify(frozen)),
+  templateVersion: { version: 2, template: { name: "Consentimento" } },
+  company: {
+    corporateReason: "Aurora LTDA",
+    fantasyName: "Studio Aurora",
+    timezone: "America/Fortaleza",
+    logoUrl: null,
+    contacts: [{ phone: "84999990000" }],
+    addresses: [
+      {
+        cep: "59000000",
+        street: "Rua A",
+        number: "10",
+        complement: null,
+        neighborhood: "Centro",
+        city: { name: "Natal", state: { acronym: "RN" } },
+      },
+    ],
+  },
+  signatures: [signature("PROFESSIONAL"), signature("CLIENT")],
+  ...over,
+});
+
+describe("TermPdfService", () => {
+  let service: TermPdfService;
+  const prismaMock = {
+    termDocument: { findFirst: vi.fn(), updateMany: vi.fn() },
+    user: { findMany: vi.fn() },
+  };
+  const auditMock = { record: vi.fn() };
+  const fileMock = { save: vi.fn(), read: vi.fn() };
+  const runnerMock = { register: vi.fn() };
+  const logoStorageMock = { read: vi.fn() };
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    prismaMock.termDocument.findFirst.mockResolvedValue(document());
+    prismaMock.termDocument.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.user.findMany.mockResolvedValue([
+      { id: "admin-1", name: "Ana Paula" },
+    ]);
+    const module = await Test.createTestingModule({
+      providers: [
+        TermPdfService,
+        { provide: PrismaService, useValue: prismaMock },
+        { provide: AnamnesisCryptoService, useValue: crypto },
+        { provide: AuditService, useValue: auditMock },
+        { provide: TermFileStorage, useValue: fileMock },
+        { provide: JobRunner, useValue: runnerMock },
+        { provide: LocalFileStorage, useValue: logoStorageMock },
+      ],
+    }).compile();
+    service = module.get(TermPdfService);
+  });
+
+  it("registra o tratador term.generate-pdf no executor de tarefas", () => {
+    service.onModuleInit();
+
+    expect(runnerMock.register).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "term.generate-pdf" }),
+    );
+  });
+
+  describe("generate", () => {
+    it("grava o PDF cifrado antes de registrar o SHA-256 do arquivo sem cifra", async () => {
+      await service.generate(DOCUMENT_ID);
+
+      expect(fileMock.save).toHaveBeenCalledWith(
+        DOCUMENT_ID,
+        expect.any(Buffer),
+      );
+      const [, pdf] = fileMock.save.mock.calls[0] as [string, Buffer];
+      expect(pdf.subarray(0, 4).toString()).toBe("%PDF");
+      expect(prismaMock.termDocument.updateMany).toHaveBeenCalledWith({
+        where: { id: DOCUMENT_ID, pdfGeneratedAt: null },
+        data: {
+          pdfSha256: createHash("sha256").update(pdf).digest("hex"),
+          pdfGeneratedAt: expect.any(Date) as Date,
+        },
+      });
+      expect(fileMock.save.mock.invocationCallOrder[0]).toBeLessThan(
+        prismaMock.termDocument.updateMany.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("documento que já tem PDF: não faz nada (tarefa retomada)", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue(
+        document({ pdfGeneratedAt: new Date() }),
+      );
+
+      await service.generate(DOCUMENT_ID);
+
+      expect(fileMock.save).not.toHaveBeenCalled();
+      expect(prismaMock.termDocument.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("falha ao gravar o arquivo: lança e não registra nada (a fila tenta de novo)", async () => {
+      fileMock.save.mockRejectedValue(new Error("disco cheio"));
+
+      await expect(service.generate(DOCUMENT_ID)).rejects.toThrow(
+        "disco cheio",
+      );
+      expect(prismaMock.termDocument.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("erro do pdfmake (imagem corrompida): lança e não grava nem registra", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue(
+        document({
+          signatures: [
+            signature("PROFESSIONAL", {
+              image: crypto.encrypt("data:image/png;base64,AAAA"),
+            }),
+            signature("CLIENT"),
+          ],
+        }),
+      );
+
+      await expect(service.generate(DOCUMENT_ID)).rejects.toThrow();
+      expect(fileMock.save).not.toHaveBeenCalled();
+      expect(prismaMock.termDocument.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("documento inexistente: não faz nada", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue(null);
+
+      await service.generate(DOCUMENT_ID);
+
+      expect(fileMock.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("download", () => {
+    it("sem PDF pronto: 409 com a mensagem combinada, sem ler arquivo", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue({
+        id: DOCUMENT_ID,
+        clientId: "client-1",
+        pdfGeneratedAt: null,
+      });
+
+      const result = service.download(DOCUMENT_ID, adminUser, "1.1.1.1");
+
+      await expect(result).rejects.toThrow(
+        new ConflictException(
+          "O documento ainda está sendo gerado. Tente de novo em instantes",
+        ),
+      );
+      expect(fileMock.read).not.toHaveBeenCalled();
+      expect(auditMock.record).not.toHaveBeenCalled();
+    });
+
+    it("arquivo sumiu do disco: 409 igual, nunca 500", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue({
+        id: DOCUMENT_ID,
+        clientId: "client-1",
+        pdfGeneratedAt: new Date(),
+      });
+      fileMock.read.mockResolvedValue(null);
+
+      await expect(
+        service.download(DOCUMENT_ID, adminUser),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it("com PDF: devolve os bytes e audita TERM_PDF_DOWNLOADED", async () => {
+      const bytes = Buffer.from("%PDF-1.7 ok");
+      prismaMock.termDocument.findFirst.mockResolvedValue({
+        id: DOCUMENT_ID,
+        clientId: "client-1",
+        pdfGeneratedAt: new Date(),
+      });
+      fileMock.read.mockResolvedValue(bytes);
+
+      const result = await service.download(DOCUMENT_ID, adminUser, "1.1.1.1");
+
+      expect(result).toBe(bytes);
+      expect(prismaMock.termDocument.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: DOCUMENT_ID, companyId: COMPANY_ID },
+        }),
+      );
+      expect(auditMock.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          companyId: COMPANY_ID,
+          userId: adminUser.id,
+          action: "TERM_PDF_DOWNLOADED",
+          entityType: "TERM",
+          entityId: DOCUMENT_ID,
+          clientId: "client-1",
+          ip: "1.1.1.1",
+        }),
+      );
+    });
+
+    it("termo de outra empresa ou inexistente: 404", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.download(DOCUMENT_ID, adminUser),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+});

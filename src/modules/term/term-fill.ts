@@ -59,7 +59,7 @@ export function mergeFields(
 
 export type TermVariableValues = Record<TermVariableKey, string | null>;
 
-const MONTHS = [
+export const MONTHS = [
   "janeiro",
   "fevereiro",
   "março",

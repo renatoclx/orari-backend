@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Headers,
   HttpCode,
   Ip,
@@ -9,6 +10,7 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  StreamableFile,
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { UserType } from "../../../generated/prisma/enums";
@@ -25,6 +27,7 @@ import { SendTermsDto } from "./dto/send-terms.dto";
 import { SignInPersonDto } from "./dto/sign-in-person.dto";
 import { TermReasonDto } from "./dto/term-reason.dto";
 import { TermDocumentService } from "./term-document.service";
+import { TermPdfService } from "./term-pdf.service";
 import { TermSendService } from "./term-send.service";
 
 // Termos enviados são do ADMIN (painel).
@@ -37,6 +40,7 @@ export class TermController {
   constructor(
     private readonly sendService: TermSendService,
     private readonly documentService: TermDocumentService,
+    private readonly pdfService: TermPdfService,
   ) {}
 
   // Prévia do texto preenchido; POST, mas só lê (por isso a ação é "create" explícita).
@@ -65,6 +69,21 @@ export class TermController {
     @CurrentUser() currentUser: AuthenticatedUser,
   ) {
     return this.documentService.findAll(query, currentUser);
+  }
+
+  // Documento com dado de saúde: sem cache; nome genérico (sem dado pessoal).
+  @Get(":id/pdf")
+  @Header("Cache-Control", "no-store")
+  async pdf(
+    @Param("id", ParseUUIDPipe) id: string,
+    @CurrentUser() currentUser: AuthenticatedUser,
+    @Ip() ip: string,
+  ) {
+    const pdf = await this.pdfService.download(id, currentUser, ip);
+    return new StreamableFile(pdf, {
+      type: "application/pdf",
+      disposition: 'inline; filename="termo.pdf"',
+    });
   }
 
   @Get(":id")
