@@ -65,7 +65,9 @@ describe("AuditService", () => {
     const query = { page: 2, limit: 5 };
 
     it("lista só a empresa informada, da mais recente para a mais antiga", async () => {
-      prismaMock.auditLog.findMany.mockResolvedValue([{ id: "a" }]);
+      prismaMock.auditLog.findMany.mockResolvedValue([
+        { id: "a", userId: "user-1" },
+      ]);
       prismaMock.auditLog.count.mockResolvedValue(6);
 
       const result = await service.findAll(query, COMPANY_ID);
@@ -77,10 +79,24 @@ describe("AuditService", () => {
         take: 5,
       });
       expect(result).toEqual({
-        items: [{ id: "a" }],
+        items: [{ id: "a", userId: "user-1", actorLabel: null }],
         total: 6,
         page: 2,
         limit: 5,
+      });
+    });
+
+    it("registro do cliente pelo app (sem usuário): rótulo do ator", async () => {
+      prismaMock.auditLog.findMany.mockResolvedValue([
+        { id: "b", userId: null, clientAccountId: "acc-1" },
+      ]);
+      prismaMock.auditLog.count.mockResolvedValue(1);
+
+      const result = await service.findAll(query, COMPANY_ID);
+
+      expect(result.items[0]).toMatchObject({
+        userId: null,
+        actorLabel: "Cliente (pelo app)",
       });
     });
 

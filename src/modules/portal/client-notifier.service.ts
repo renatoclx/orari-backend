@@ -35,6 +35,8 @@ const PREFERENCE: Record<
   MISS_YOU: "notifyPromotions",
   CAMPAIGN: "notifyPromotions",
   TEST: null,
+  // Documento legal para assinar: sem interruptor.
+  TERM: null,
 };
 
 /**

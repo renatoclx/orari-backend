@@ -85,7 +85,7 @@ describe("TermDocumentService", () => {
     user: { findUnique: vi.fn(), findMany: vi.fn() },
   };
   const auditMock = { record: vi.fn() };
-  const signMock = { signAsProfessional: vi.fn(), signInPerson: vi.fn() };
+  const signMock = { signAsProfessional: vi.fn(), signClient: vi.fn() };
   const pdfMock = { isPdfFailed: vi.fn(), retry: vi.fn() };
 
   beforeEach(async () => {
@@ -457,10 +457,11 @@ describe("TermDocumentService", () => {
         "10.0.0.2",
         "Tablet",
       );
-      expect(signMock.signInPerson).toHaveBeenCalledWith(
+      expect(signMock.signClient).toHaveBeenCalledWith(
         "doc-1",
         dto,
-        adminUser,
+        { companyId: COMPANY_ID, userId: adminUser.id, clientAccountId: null },
+        "IN_PERSON",
         "10.0.0.2",
         "Tablet",
       );

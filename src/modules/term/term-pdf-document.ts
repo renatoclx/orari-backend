@@ -27,7 +27,7 @@ export interface TermPdfInput {
     /** PNG em data URL (já decifrado). */
     image: string;
     signedAt: Date;
-    method: "PANEL" | "IN_PERSON";
+    method: "PANEL" | "IN_PERSON" | "APP";
     style: "DRAWN" | "TYPED";
     ip: string | null;
     userAgent: string | null;
@@ -51,6 +51,7 @@ const ORDERED_TYPES: Record<string, string> = {
 const METHOD_LABELS = {
   PANEL: "Na plataforma",
   IN_PERSON: "Presencialmente, neste aparelho",
+  APP: "Pelo app",
 } as const;
 
 const STYLE_LABELS = {

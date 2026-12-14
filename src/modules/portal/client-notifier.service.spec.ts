@@ -124,6 +124,16 @@ describe("ClientNotifierService", () => {
     expect(result.saved).toBe(true);
   });
 
+  it("o aviso de termo vale mesmo com os dois interruptores desligados", async () => {
+    prismaMock.clientAccount.findUnique.mockResolvedValue({
+      notifyAppointments: false,
+      notifyPromotions: false,
+    });
+    const result = await service.notify({ ...notice, kind: "TERM" });
+    expect(result.saved).toBe(true);
+    expect(prismaMock.clientMessage.create).toHaveBeenCalled();
+  });
+
   it("push desligado no servidor: grava na caixa, sem enviar", async () => {
     senderMock.enabled = false;
     await expect(service.notify(notice)).resolves.toEqual({

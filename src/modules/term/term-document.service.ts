@@ -22,7 +22,7 @@ import { SignInPersonDto, VerifyIdentityDto } from "./dto/sign-in-person.dto";
 import type { TermDoc } from "./term-content-rules";
 import { frozenFields, readFrozenContent } from "./term-frozen-content";
 import { TermPdfService } from "./term-pdf.service";
-import { TermSignService } from "./term-sign.service";
+import { actorFromUser, TermSignService } from "./term-sign.service";
 import { canCancel, canRevoke } from "./term-status";
 
 const NOT_FOUND = "Termo não encontrado";
@@ -273,7 +273,14 @@ export class TermDocumentService {
     ip?: string,
     userAgent?: string,
   ): Promise<TermDetail> {
-    await this.signService.signInPerson(id, dto, currentUser, ip, userAgent);
+    await this.signService.signClient(
+      id,
+      dto,
+      actorFromUser(currentUser),
+      "IN_PERSON",
+      ip,
+      userAgent,
+    );
     return this.findOne(id, currentUser);
   }
 
@@ -283,7 +290,7 @@ export class TermDocumentService {
     dto: VerifyIdentityDto,
     currentUser: AuthenticatedUser,
   ): Promise<{ ok: true }> {
-    return this.signService.verifyIdentity(id, dto, currentUser);
+    return this.signService.verifyIdentity(id, dto, actorFromUser(currentUser));
   }
 
   // A tarefa do PDF desistiu: enfileira de novo e devolve o detalhe atualizado.

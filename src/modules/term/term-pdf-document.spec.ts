@@ -183,6 +183,16 @@ describe("buildTermPdf", () => {
     expect(await pagesOf(buildTermPdf(input()))).toBe(2);
   });
 
+  it("assinatura pelo app mostra 'Pelo app'", () => {
+    const base = input();
+    const signatures = base.signatures.map((signature) => ({
+      ...signature,
+      method: "APP" as const,
+    }));
+    const text = JSON.stringify(buildTermPdf({ ...base, signatures }).content);
+    expect(text).toContain("Pelo app");
+  });
+
   it("o comprovante traz o número do documento, os textos fixos e o fuso da empresa", () => {
     const text = JSON.stringify(buildTermPdf(input()).content);
 

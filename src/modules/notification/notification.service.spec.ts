@@ -164,7 +164,7 @@ describe("NotificationService", () => {
   });
 
   describe("preferências", () => {
-    it("sem linha, o push vale o padrão (ligado) e a chave pública vem junto; o profissional vê as três categorias", async () => {
+    it("sem linha, o push vale o padrão (ligado) e a chave pública vem junto; o profissional vê as quatro categorias", async () => {
       const result = await service.preferences({
         ...user,
         type: "PROFESSIONAL",
@@ -175,6 +175,7 @@ describe("NotificationService", () => {
           { category: "APPOINTMENT", push: true },
           { category: "REMINDER", push: true },
           { category: "DAILY_SUMMARY", push: true },
+          { category: "TERM", push: true },
         ],
       });
       // As pendências do dia são de quem administra.
@@ -188,6 +189,7 @@ describe("NotificationService", () => {
       expect(result.preferences.map((item) => item.category)).toEqual([
         "APPOINTMENT",
         "PENDING_SUMMARY",
+        "TERM",
       ]);
     });
 
@@ -212,6 +214,7 @@ describe("NotificationService", () => {
         { category: "APPOINTMENT", push: false },
         // Sem linha gravada, vale o padrão (ligado).
         { category: "PENDING_SUMMARY", push: true },
+        { category: "TERM", push: true },
       ]);
     });
 

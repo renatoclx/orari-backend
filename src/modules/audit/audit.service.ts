@@ -8,8 +8,9 @@ import { FindAuditLogsQueryDto } from "./dto/find-audit-logs-query.dto";
 // Dados de uma ação sensível a registrar (a data é preenchida pelo banco).
 export interface AuditEntry {
   companyId: string;
-  // Quem executou a ação.
-  userId: string;
+  // Quem executou a ação; nulo quando foi o cliente pelo app (clientAccountId).
+  userId: string | null;
+  clientAccountId?: string;
   action: AuditAction;
   // O que foi acessado ou alterado (ex.: "USER" e o id do usuário).
   entityType: string;
@@ -45,7 +46,11 @@ export class AuditService {
   async findAll(
     { page, limit, clientId, userId, action, from, to }: FindAuditLogsQueryDto,
     companyId: string,
-  ): Promise<PaginatedResult<Prisma.AuditLogGetPayload<object>>> {
+  ): Promise<
+    PaginatedResult<
+      Prisma.AuditLogGetPayload<object> & { actorLabel: string | null }
+    >
+  > {
     const where: Prisma.AuditLogWhereInput = {
       companyId,
       clientId,
@@ -65,6 +70,15 @@ export class AuditService {
       this.prisma.auditLog.count({ where }),
     ]);
 
-    return { items, total, page, limit };
+    // Sem usuário, quem agiu foi o cliente pelo app: a tela precisa de um rótulo.
+    return {
+      items: items.map((item) => ({
+        ...item,
+        actorLabel: item.userId ? null : "Cliente (pelo app)",
+      })),
+      total,
+      page,
+      limit,
+    };
   }
 }

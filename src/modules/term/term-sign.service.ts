@@ -33,6 +33,21 @@ const LOCKED =
 const MAX_ATTEMPTS = 3;
 const LOCK_MS = 15 * 60 * 1000;
 
+/**
+ * Quem age sobre o termo: usuário do painel/app do profissional (userId) ou
+ * conta do cliente no app (clientAccountId). Exatamente um dos dois vem preenchido.
+ */
+export type TermActor = {
+  companyId: string;
+  userId: string | null;
+  clientAccountId: string | null;
+};
+
+/** Ator de quem entrou como usuário da empresa. */
+export function actorFromUser(user: AuthenticatedUser): TermActor {
+  return { companyId: user.companyId, userId: user.id, clientAccountId: null };
+}
+
 /** O que se grava de uma assinatura, além do termo e do papel. */
 type SignatureData = {
   role: TermSignerRole;
@@ -70,6 +85,8 @@ export class TermSignService {
     user: AuthenticatedUser,
     ip?: string,
     userAgent?: string,
+    // PANEL no painel; APP quando o profissional assina pelo app.
+    method: "PANEL" | "APP" = "PANEL",
   ): Promise<TermStatus> {
     const document = await tx.termDocument.findFirst({
       where: { id: documentId, companyId: user.companyId },
@@ -101,13 +118,13 @@ export class TermSignService {
       document,
       {
         role: "PROFESSIONAL",
-        method: "PANEL",
+        method,
         // Assinaturas salvas antes da opção digitada não têm forma: eram desenhadas.
         style: person.signatureStyle ?? "DRAWN",
         // Já está cifrada (Minha assinatura); o termo guarda a cópia do momento.
         image: person.signatureImage,
       },
-      user,
+      actorFromUser(user),
       ip,
       userAgent,
     );
@@ -120,29 +137,31 @@ export class TermSignService {
   async verifyIdentity(
     documentId: string,
     dto: VerifyIdentityDto,
-    user: AuthenticatedUser,
+    actor: TermActor,
   ): Promise<{ ok: true }> {
-    await this.checkIdentity(documentId, dto, user);
+    await this.checkIdentity(documentId, dto, actor);
     return { ok: true };
   }
 
   /**
-   * Assinatura do cliente no aparelho da empresa. Confere CPF e nascimento com
+   * Assinatura do cliente: presencial (aparelho da empresa) ou pelo app dele.
+   * Confere CPF e nascimento com
    * os dados congelados no envio (mesma conferência do passo anterior, que
    * pode ter sido burlado); 3 erros seguidos bloqueiam por 15 minutos.
    * Devolve a nova situação do termo.
    */
-  async signInPerson(
+  async signClient(
     documentId: string,
     dto: SignInPersonDto,
-    user: AuthenticatedUser,
+    actor: TermActor,
+    method: "IN_PERSON" | "APP",
     ip?: string,
     userAgent?: string,
   ): Promise<TermStatus> {
     const { document, content } = await this.checkIdentity(
       documentId,
       dto,
-      user,
+      actor,
     );
 
     validateSignatureImage(dto.image);
@@ -154,12 +173,12 @@ export class TermSignService {
         document,
         {
           role: "CLIENT",
-          method: "IN_PERSON",
+          method,
           style: dto.style ?? "DRAWN",
           image: this.cryptoService.encrypt(dto.image),
           checkedItems,
         },
-        user,
+        actor,
         ip,
         userAgent,
       ),
@@ -174,10 +193,10 @@ export class TermSignService {
   private async checkIdentity(
     documentId: string,
     dto: VerifyIdentityDto,
-    user: AuthenticatedUser,
+    actor: TermActor,
   ) {
     const document = await this.prisma.termDocument.findFirst({
-      where: { id: documentId, companyId: user.companyId },
+      where: { id: documentId, companyId: actor.companyId },
       select: {
         id: true,
         status: true,
@@ -294,7 +313,7 @@ export class TermSignService {
     tx: Prisma.TransactionClient,
     document: { id: string; status: TermStatus; clientId: string },
     signature: SignatureData,
-    user: AuthenticatedUser,
+    actor: TermActor,
     ip?: string,
     userAgent?: string,
   ): Promise<TermStatus> {
@@ -309,7 +328,8 @@ export class TermSignService {
         image: signature.image,
         ip,
         userAgent,
-        panelUserId: user.id,
+        // Nulo quando quem assinou foi a conta do cliente no app.
+        panelUserId: actor.userId,
         // Só a do cliente tem itens marcados (lista vazia = recusou todos).
         ...(signature.checkedItems && {
           checkedItems: signature.checkedItems,
@@ -327,8 +347,12 @@ export class TermSignService {
 
     await this.auditService.record(
       {
-        companyId: user.companyId,
-        userId: user.id,
+        companyId: actor.companyId,
+        userId: actor.userId,
+        // Sem usuário, a auditoria aponta a conta do cliente.
+        ...(actor.clientAccountId && {
+          clientAccountId: actor.clientAccountId,
+        }),
         action: AuditAction.TERM_SIGNED,
         entityType: "TERM",
         entityId: document.id,

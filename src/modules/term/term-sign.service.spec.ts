@@ -16,7 +16,11 @@ import { JOB_QUEUE } from "../../common/jobs/job-queue";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AnamnesisCryptoService } from "../anamnesis/anamnesis-crypto.service";
 import { AuditService } from "../audit/audit.service";
-import { TermSignService } from "./term-sign.service";
+import {
+  actorFromUser,
+  type TermActor,
+  TermSignService,
+} from "./term-sign.service";
 
 const crypto = new AnamnesisCryptoService({
   getOrThrow: () => "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
@@ -98,6 +102,20 @@ describe("TermSignService.signAsProfessional", () => {
       signatureStyle: "DRAWN",
     });
     service = await buildService();
+  });
+
+  it("método APP: grava APP em vez de PANEL", async () => {
+    await service.signAsProfessional(
+      tx as never,
+      "doc-1",
+      adminUser,
+      "10.0.0.1",
+      "Mozilla",
+      "APP",
+    );
+    expect(tx.termSignature.create.mock.calls[0][0]).toMatchObject({
+      data: { role: "PROFESSIONAL", method: "APP" },
+    });
   });
 
   it("assina com a assinatura salva, grava o método PANEL e audita", async () => {
@@ -228,7 +246,7 @@ describe("TermSignService.signAsProfessional", () => {
   });
 });
 
-describe("TermSignService.signInPerson", () => {
+describe("TermSignService.signClient", () => {
   let service: TermSignService;
   const NOW = new Date("2026-12-14T12:00:00Z");
   const frozen = {
@@ -262,7 +280,14 @@ describe("TermSignService.signInPerson", () => {
     ...over,
   });
   const sign = (over: Record<string, unknown> = {}) =>
-    service.signInPerson("doc-1", input(over), adminUser, "10.0.0.2", "Tablet");
+    service.signClient(
+      "doc-1",
+      input(over),
+      actorFromUser(adminUser),
+      "IN_PERSON",
+      "10.0.0.2",
+      "Tablet",
+    );
 
   beforeEach(async () => {
     vi.resetAllMocks();
@@ -631,7 +656,7 @@ describe("TermSignService.verifyIdentity", () => {
     service.verifyIdentity(
       "doc-1",
       { document: "12345678901", birthDate: "1990-05-17", ...over },
-      adminUser,
+      actorFromUser(adminUser),
     );
 
   beforeEach(async () => {
@@ -706,5 +731,116 @@ describe("TermSignService.verifyIdentity", () => {
   it("termo de outra empresa: 404", async () => {
     prismaMock.termDocument.findFirst.mockResolvedValue(null);
     await expect(verify()).rejects.toThrow(NotFoundException);
+  });
+});
+
+describe("TermSignService com ator da conta do cliente", () => {
+  let service: TermSignService;
+  const NOW = new Date("2026-12-14T12:00:00Z");
+  const frozen = {
+    body: { type: "doc", content: [] },
+    checkItems: [],
+    fieldValues: {},
+    client: {
+      name: "Maria Souza",
+      document: "12345678901",
+      birthDate: "1990-05-17",
+    },
+    professional: { name: "Dra. Ana", registration: null },
+  };
+  const account: TermActor = {
+    companyId: COMPANY_ID,
+    userId: null,
+    clientAccountId: "acc-1",
+  };
+  const stored = (over: Record<string, unknown> = {}) => ({
+    id: "doc-1",
+    status: "AWAITING_CLIENT",
+    clientId: "client-1",
+    content: crypto.encrypt(JSON.stringify(frozen)),
+    clientAttempts: 0,
+    clientLockedUntil: null as Date | null,
+    ...over,
+  });
+  const right = { document: "12345678901", birthDate: "1990-05-17" };
+  const wrong = { document: "00000000000", birthDate: "1990-05-17" };
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    prismaMock.$transaction.mockImplementation((fn: (t: unknown) => unknown) =>
+      fn(tx),
+    );
+    prismaMock.termDocument.findFirst.mockResolvedValue(stored());
+    tx.termDocument.updateMany.mockResolvedValue({ count: 1 });
+    service = await buildService();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("actorFromUser: usuário do painel, sem conta de cliente", () => {
+    expect(actorFromUser(adminUser)).toEqual({
+      companyId: COMPANY_ID,
+      userId: adminUser.id,
+      clientAccountId: null,
+    });
+  });
+
+  it("assina pelo app: método APP, sem usuário do painel e auditoria com a conta", async () => {
+    await expect(
+      service.signClient(
+        "doc-1",
+        { ...right, image: PNG, checkedItems: [] },
+        account,
+        "APP",
+        "10.0.0.3",
+        "Celular",
+      ),
+    ).resolves.toBe("SIGNED");
+
+    const { data } = tx.termSignature.create.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(data).toMatchObject({ method: "APP", panelUserId: null });
+    expect(auditMock.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        companyId: COMPANY_ID,
+        userId: null,
+        clientAccountId: "acc-1",
+        action: "TERM_SIGNED",
+      }),
+      tx,
+    );
+  });
+
+  it("erros somados entre painel e app: o terceiro bloqueia os dois (429 LOCKED)", async () => {
+    // O contador fica no documento: o banco devolve o total acumulado.
+    prismaMock.termDocument.update
+      .mockResolvedValueOnce({ clientAttempts: 1 })
+      .mockResolvedValueOnce({ clientAttempts: 2 })
+      .mockResolvedValueOnce({ clientAttempts: 3 })
+      .mockResolvedValue({});
+
+    const panel = actorFromUser(adminUser);
+    await expect(
+      service.verifyIdentity("doc-1", wrong, panel),
+    ).rejects.toMatchObject({ response: { attemptsLeft: 2 } });
+    await expect(
+      service.verifyIdentity("doc-1", wrong, panel),
+    ).rejects.toMatchObject({ response: { attemptsLeft: 1 } });
+    const error = await service
+      .signClient(
+        "doc-1",
+        { ...wrong, image: PNG, checkedItems: [] },
+        account,
+        "APP",
+      )
+      .catch((e: unknown) => e);
+    expect(statusOf(error)).toBe(429);
+    expect(bodyOf(error)).toMatchObject({ reason: "LOCKED" });
+    expect(tx.termSignature.create).not.toHaveBeenCalled();
   });
 });

@@ -246,14 +246,14 @@ model Company {
 }
 
 model People {
-  id                       String     @id @default(uuid())
+  id                       String              @id @default(uuid())
   name                     String
   // Nome sem acentos e em minúsculas, mantido pela aplicação para a busca (ver normalizeForSearch).
   normalizedName           String
   // Opcionais: o cliente poderá se cadastrar só com nome e telefone (contato).
   // CPF (11) ou, só no fornecedor, CNPJ (14), sem máscara.
-  document                 String?    @db.VarChar(14)
-  birthDate                DateTime?  @db.Date
+  document                 String?             @db.VarChar(14)
+  birthDate                DateTime?           @db.Date
   profession               String?
   // Conselho e número, ex.: Coren 228.054; vai sob a assinatura nos termos.
   professionalRegistration String?
@@ -263,7 +263,7 @@ model People {
   signatureStyle           TermSignatureStyle?
   type                     PeopleType
   companyId                String
-  createdAt                DateTime   @default(now())
+  createdAt                DateTime            @default(now())
   updatedAt                DateTime?
   deletedAt                DateTime?
   note                     String?
@@ -274,10 +274,10 @@ model People {
   clientAccountId          String?
   // false: o cliente entrou sozinho pelo app e a clínica ainda não confirmou o
   // cadastro (telefone não conferido); até lá, no máximo 2 agendamentos futuros pelo app.
-  portalConfirmed          Boolean    @default(true)
+  portalConfirmed          Boolean             @default(true)
   // Só para profissional: recebe comissão (padrão sim; o vinculado a um usuário
   // ADMIN nasce sem). Religar vale dali em diante (commissionSince).
-  receivesCommission       Boolean    @default(true)
+  receivesCommission       Boolean             @default(true)
   commissionSince          DateTime?
   // Só no fornecedor: categoria de despesa principal (pré-preenche a conta a pagar).
   expenseCategoryId        String?
@@ -767,6 +767,8 @@ enum NotificationCategory {
   PENDING_SUMMARY
   // Boas-vindas do primeiro acesso (uma vez só, sem interruptor).
   WELCOME
+  // Termo para assinar (profissional); documento legal, sem interruptor de tipo.
+  TERM
 }
 
 /**
@@ -870,22 +872,25 @@ enum AuditAction {
  * pela API (ver docs/database.md).
  */
 model AuditLog {
-  id         String      @id @default(uuid())
-  companyId  String
-  userId     String
-  action     AuditAction
+  id              String      @id @default(uuid())
+  companyId       String
+  // Nulo quando quem agiu foi o cliente pelo app (ver clientAccountId).
+  userId          String?
+  // Conta do cliente que agiu pelo app (sem relação, como clientId).
+  clientAccountId String?
+  action          AuditAction
   // Tipo e código do alvo da ação (ex.: USER e o id do usuário alterado).
-  entityType String
-  entityId   String
+  entityType      String
+  entityId        String
   // Cliente a que a ação se refere, quando houver (sem relação: o registro vale mesmo se o cliente for removido).
-  clientId   String?
-  ip         String?
+  clientId        String?
+  ip              String?
   // Antes e depois da ação, quando ela altera valores (ex.: pagamento pago editado).
-  details    Json?
-  createdAt  DateTime    @default(now())
+  details         Json?
+  createdAt       DateTime    @default(now())
 
   company Company @relation(fields: [companyId], references: [id])
-  user    User    @relation(fields: [userId], references: [id])
+  user    User?   @relation(fields: [userId], references: [id])
 
   @@index([companyId, createdAt])
   @@index([companyId, clientId])
@@ -1357,6 +1362,8 @@ enum ClientMessageKind {
   MISS_YOU
   CAMPAIGN
   TEST
+  // Novo termo para assinar; documento legal, sem interruptor.
+  TERM
 }
 
 // Aviso recebido pelo cliente: a caixa de Avisos do app. Gravado mesmo sem
@@ -2013,6 +2020,8 @@ enum TermSignerRole {
 enum TermSignMethod {
   PANEL
   IN_PERSON
+  // Assinado pelo app (cliente ou profissional).
+  APP
 }
 
 // Como a assinatura foi feita; a digitada também vira PNG, o PDF não muda.
@@ -2048,6 +2057,8 @@ model TermDocument {
   revokedAt         DateTime?
   revokedById       String?
   revokeReason      String?
+  // Revogado pelo próprio cliente no app (então revokedById fica nulo).
+  revokedByClient   Boolean    @default(false)
   // PDF final (imutável): hash do arquivo cifrado em disco e quando foi gerado.
   pdfSha256         String?
   pdfGeneratedAt    DateTime?
@@ -2070,7 +2081,7 @@ model TermDocument {
 
 // Uma assinatura por papel em cada termo.
 model TermSignature {
-  id           String         @id @default(uuid())
+  id           String             @id @default(uuid())
   documentId   String
   role         TermSignerRole
   method       TermSignMethod
@@ -2078,7 +2089,7 @@ model TermSignature {
   style        TermSignatureStyle @default(DRAWN)
   // PNG em data URL, cifrado.
   image        String
-  signedAt     DateTime       @default(now())
+  signedAt     DateTime           @default(now())
   ip           String?
   userAgent    String?
   // Usuário do painel logado no momento (na assinatura presencial do cliente também).
