@@ -1,6 +1,7 @@
 import {
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from "@nestjs/common";
 import type { Prisma } from "../../../generated/prisma/client";
@@ -58,8 +59,9 @@ export type TermDetail = TermListItem & {
   canSignAsProfessional: boolean;
 };
 
-// Colunas da listagem: o conteúdo cifrado fica de fora (só o detalhe abre).
+// Colunas da listagem. O conteúdo cifrado vem só para ler os nomes congelados no envio.
 const listSelect = {
+  content: true,
   id: true,
   batchId: true,
   title: true,
@@ -127,6 +129,8 @@ const CLOSINGS = {
  */
 @Injectable()
 export class TermDocumentService {
+  private readonly logger = new Logger(TermDocumentService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly cryptoService: AnamnesisCryptoService,
@@ -340,6 +344,26 @@ export class TermDocumentService {
     return this.findOne(id, currentUser);
   }
 
+  // Nomes do envio (iguais aos do detalhe). Se o conteúdo não abrir, cai para o
+  // nome atual do cadastro: uma linha ruim não derruba a página inteira.
+  private frozenNames(row: ListRow) {
+    try {
+      const content = readFrozenContent(this.cryptoService, row.content);
+      return {
+        client: { id: row.client.id, name: content.client.name },
+        professional: {
+          id: row.professional.id,
+          name: content.professional.name,
+        },
+      };
+    } catch {
+      this.logger.warn(
+        `Conteúdo do termo ${row.id} não pôde ser lido; usando os nomes atuais do cadastro`,
+      );
+      return { client: row.client, professional: row.professional };
+    }
+  }
+
   private toListItem(row: ListRow): TermListItem {
     const signedAt = (role: TermSignerRole) =>
       row.signatures.find((signature) => signature.role === role)?.signedAt ??
@@ -349,8 +373,7 @@ export class TermDocumentService {
       batchId: row.batchId,
       title: row.title,
       status: row.status,
-      client: row.client,
-      professional: row.professional,
+      ...this.frozenNames(row),
       sentAt: row.sentAt,
       signedAt: {
         professional: signedAt("PROFESSIONAL"),

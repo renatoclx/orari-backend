@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException } from "@nestjs/common";
+import { ConflictException, ForbiddenException, Logger } from "@nestjs/common";
 import { NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
@@ -168,8 +168,9 @@ describe("TermDocumentService", () => {
             batchId: "batch-1",
             title: "Termo de consentimento",
             status: "SIGNED",
-            client: { id: "client-1", name: "Maria Souza Lima" },
-            professional: { id: "prof-1", name: "Ana Paula" },
+            // Nomes congelados no envio, não os do cadastro atual.
+            client: { id: "client-1", name: "Maria Souza (no envio)" },
+            professional: { id: "prof-1", name: "Dra. Ana (no envio)" },
             sentAt: SENT,
             signedAt: { professional: PRO_SIGNED, client: CLIENT_SIGNED },
             pdfReady: true,
@@ -189,6 +190,48 @@ describe("TermDocumentService", () => {
       // Nem consulta a fila de tarefas (pdfFailed é só do detalhe).
       expect(result.items[0]).not.toHaveProperty("pdfFailed");
       expect(pdfMock.isPdfFailed).not.toHaveBeenCalled();
+    });
+
+    it("depois de renomear no cadastro, a lista segue com o nome do envio", async () => {
+      prismaMock.termDocument.findMany.mockResolvedValue([
+        row({
+          client: { id: "client-1", name: "Maria Renomeada" },
+          professional: { id: "prof-1", name: "Ana Renomeada" },
+        }),
+      ]);
+      prismaMock.termDocument.count.mockResolvedValue(1);
+      const { items } = await service.findAll(
+        { page: 1, limit: 10 },
+        adminUser,
+      );
+      expect(items[0].client).toEqual({
+        id: "client-1",
+        name: "Maria Souza (no envio)",
+      });
+      expect(items[0].professional).toEqual({
+        id: "prof-1",
+        name: "Dra. Ana (no envio)",
+      });
+    });
+
+    it("se um conteúdo não abre, usa o nome atual do cadastro só nessa linha e avisa", async () => {
+      const warn = vi
+        .spyOn(Logger.prototype, "warn")
+        .mockImplementation(() => undefined);
+      prismaMock.termDocument.findMany.mockResolvedValue([
+        row({ id: "doc-ruim", content: "lixo-nao-cifrado" }),
+        row({ id: "doc-bom" }),
+      ]);
+      prismaMock.termDocument.count.mockResolvedValue(2);
+      const { items } = await service.findAll(
+        { page: 1, limit: 10 },
+        adminUser,
+      );
+      expect(items[0].client.name).toBe("Maria Souza Lima");
+      expect(items[0].professional.name).toBe("Ana Paula");
+      expect(items[1].client.name).toBe("Maria Souza (no envio)");
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("doc-ruim"));
+      warn.mockRestore();
     });
 
     it("sem filtros: só a empresa", async () => {
