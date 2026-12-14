@@ -189,8 +189,8 @@ describe("buildTermPdf", () => {
     expect(text).toContain("Comprovante de assinatura eletrônica");
     expect(text).toContain(DOCUMENT_ID);
     expect(text).toContain("Consentimento");
-    expect(text).toContain("No painel");
-    expect(text).toContain("Tipo de assinatura");
+    expect(text).toContain("Na plataforma");
+    expect(text).toContain("Assinatura");
     expect(text).toContain("Desenhada");
     expect(text).toContain("Digitada");
     expect(text).toContain("Presencialmente, neste aparelho");

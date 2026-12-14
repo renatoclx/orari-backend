@@ -49,7 +49,7 @@ const ORDERED_TYPES: Record<string, string> = {
 };
 
 const METHOD_LABELS = {
-  PANEL: "No painel",
+  PANEL: "Na plataforma",
   IN_PERSON: "Presencialmente, neste aparelho",
 } as const;
 
@@ -215,7 +215,7 @@ function receipt(input: TermPdfInput): Content[] {
       row("Quem", partyOf(signature.role)),
       row("Quando", formatDateTime(signature.signedAt, timeZone)),
       row("Forma de assinatura", METHOD_LABELS[signature.method]),
-      row("Tipo de assinatura", STYLE_LABELS[signature.style]),
+      row("Assinatura", STYLE_LABELS[signature.style]),
       ...(signature.ip ? [row("IP", signature.ip)] : []),
       ...(signature.userAgent ? [row("Aparelho", signature.userAgent)] : []),
       ...(signature.panelUserName
