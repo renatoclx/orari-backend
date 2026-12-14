@@ -85,10 +85,12 @@ export class JobRunner {
             where: { id: row.id },
             data: { attempts, status: "FAILED", lastError: "Tempo esgotado" },
           });
+          this.logGaveUp(row, attempts, "Tempo esgotado");
         } else {
+          // updatedAt explícito: a reserva (lease) é medida por ele.
           await tx.backgroundJob.update({
             where: { id: row.id },
-            data: { attempts, status: "RUNNING" },
+            data: { attempts, status: "RUNNING", updatedAt: now },
           });
           runnable.push({ ...row, attempts });
         }
@@ -99,7 +101,9 @@ export class JobRunner {
       if (pendingIds.length > 0) {
         await tx.backgroundJob.updateMany({
           where: { id: { in: pendingIds } },
-          data: { status: "RUNNING" },
+          // updatedAt explícito: o @updatedAt do Prisma no updateMany não é
+          // garantia, e a reserva (lease) é medida por ele.
+          data: { status: "RUNNING", updatedAt: now },
         });
       }
       return runnable;
@@ -109,6 +113,8 @@ export class JobRunner {
   private async execute(job: DueJob, now: Date): Promise<void> {
     const handler = this.handlers.get(job.type);
     if (!handler) {
+      // Tipo sem tratador é erro de deploy (handler não registrado), não da tarefa.
+      this.logger.warn(`Tarefa ${job.type} (${job.id}) sem tratador`);
       await this.prisma.backgroundJob.update({
         where: { id: job.id },
         data: { status: "FAILED", lastError: `Sem tratador para ${job.type}` },
@@ -125,18 +131,30 @@ export class JobRunner {
       const attempts = job.attempts + 1;
       const lastError = error instanceof Error ? error.message : String(error);
       this.logger.error(`Tarefa ${job.type} (${job.id}) falhou`, error);
+      const gaveUp = attempts >= MAX_ATTEMPTS;
       await this.prisma.backgroundJob.update({
         where: { id: job.id },
-        data:
-          attempts >= MAX_ATTEMPTS
-            ? { attempts, status: "FAILED", lastError }
-            : {
-                attempts,
-                status: "PENDING",
-                runAt: new Date(now.getTime() + RETRY_DELAYS_MS[attempts - 1]),
-                lastError,
-              },
+        data: gaveUp
+          ? { attempts, status: "FAILED", lastError }
+          : {
+              attempts,
+              status: "PENDING",
+              runAt: new Date(now.getTime() + RETRY_DELAYS_MS[attempts - 1]),
+              lastError,
+            },
       });
+      if (gaveUp) this.logGaveUp(job, attempts, lastError);
     }
+  }
+
+  // FAILED não tenta mais sozinho: o log é o alerta para alguém olhar.
+  private logGaveUp(
+    job: Pick<DueJob, "id" | "type">,
+    attempts: number,
+    lastError: string,
+  ): void {
+    this.logger.error(
+      `Tarefa ${job.type} (${job.id}) desistiu após ${attempts} tentativas: ${lastError}`,
+    );
   }
 }

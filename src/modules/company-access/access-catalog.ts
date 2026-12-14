@@ -120,8 +120,12 @@ export const FEATURE_CATALOG: readonly FeatureDefinition[] = [
   { key: "anamnesis-audit", actions: ["view"] },
   { key: "term-templates", actions: ALL },
   // Termos enviados: Visualiza = listar, ver e baixar; Cria = enviar; Edita = assinar;
-  // Exclui = cancelar e registrar revogação.
-  { key: "terms", actions: ALL, requiresView: ["clients", "professionals"] },
+  // Exclui = cancelar e registrar revogação. A tela de envio lista os modelos.
+  {
+    key: "terms",
+    actions: ALL,
+    requiresView: ["clients", "professionals", "term-templates"],
+  },
   { key: "class-groups", actions: ALL, requiresView: BASE_REGISTRIES },
   { key: "settings", actions: ["view", "edit"] },
   // Portal do cliente: Visualiza = portal disponível à clínica; Edita = mudar as regras dele.

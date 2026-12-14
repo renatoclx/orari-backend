@@ -89,6 +89,16 @@ describe("assertValidAccess", () => {
     );
   });
 
+  it("Termos exige ver Modelos de termo (o envio lista os modelos)", () => {
+    const matrix = ["terms", "clients", "professionals"].map(full);
+    expect(() => assertValidAccess(matrix)).toThrow(
+      /Para liberar Termos, libere Visualiza em Modelos de termo/,
+    );
+    expect(() =>
+      assertValidAccess([...matrix, full("term-templates")]),
+    ).not.toThrow();
+  });
+
   it("funcionalidade sem Visualiza não puxa dependência", () => {
     // Só os cadastros liberados; turmas, agendamentos etc. desligados.
     const matrix = ["clients", "professionals", "services"].map(full);

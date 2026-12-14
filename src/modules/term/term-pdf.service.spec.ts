@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException } from "@nestjs/common";
+import { ConflictException, Logger, NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
 import { createHash } from "node:crypto";
@@ -7,6 +7,7 @@ import {
   adminUser,
   COMPANY_ID,
 } from "../../../test/fixtures/authenticated-users";
+import { JOB_QUEUE } from "../../common/jobs/job-queue";
 import { JobRunner } from "../../common/jobs/job-runner";
 import { LocalFileStorage } from "../../common/storage/local-file-storage.service";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -91,8 +92,10 @@ describe("TermPdfService", () => {
   const prismaMock = {
     termDocument: { findFirst: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
     user: { findMany: vi.fn() },
   };
+  const queueMock = { enqueue: vi.fn() };
   const auditMock = { record: vi.fn() };
   const fileMock = {
     saveTemp: vi.fn(),
@@ -123,6 +126,7 @@ describe("TermPdfService", () => {
         { provide: TermFileStorage, useValue: fileMock },
         { provide: JobRunner, useValue: runnerMock },
         { provide: LocalFileStorage, useValue: logoStorageMock },
+        { provide: JOB_QUEUE, useValue: queueMock },
       ],
     }).compile();
     service = module.get(TermPdfService);
@@ -249,10 +253,38 @@ describe("TermPdfService", () => {
   });
 
   describe("download", () => {
+    it("termo ainda não assinado: 409 dizendo isso, sem ler arquivo", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue({
+        id: DOCUMENT_ID,
+        clientId: "client-1",
+        status: "AWAITING_CLIENT",
+        pdfGeneratedAt: null,
+      });
+
+      await expect(service.download(DOCUMENT_ID, adminUser)).rejects.toThrow(
+        new ConflictException("Este termo ainda não foi assinado"),
+      );
+      expect(fileMock.read).not.toHaveBeenCalled();
+    });
+
+    it("cancelado (nunca assinado): 409 de não assinado", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue({
+        id: DOCUMENT_ID,
+        clientId: "client-1",
+        status: "CANCELLED",
+        pdfGeneratedAt: null,
+      });
+
+      await expect(service.download(DOCUMENT_ID, adminUser)).rejects.toThrow(
+        new ConflictException("Este termo ainda não foi assinado"),
+      );
+    });
+
     it("sem PDF pronto: 409 com a mensagem combinada, sem ler arquivo", async () => {
       prismaMock.termDocument.findFirst.mockResolvedValue({
         id: DOCUMENT_ID,
         clientId: "client-1",
+        status: "SIGNED",
         pdfGeneratedAt: null,
       });
 
@@ -267,17 +299,28 @@ describe("TermPdfService", () => {
       expect(auditMock.record).not.toHaveBeenCalled();
     });
 
-    it("arquivo sumiu do disco: 409 igual, nunca 500", async () => {
+    it("arquivo sumiu do disco: 409 igual, nunca 500, e registra erro", async () => {
+      const logged = vi
+        .spyOn(Logger.prototype, "error")
+        .mockImplementation(() => undefined);
       prismaMock.termDocument.findFirst.mockResolvedValue({
         id: DOCUMENT_ID,
         clientId: "client-1",
+        status: "REVOKED",
         pdfGeneratedAt: new Date(),
       });
       fileMock.read.mockResolvedValue(null);
 
-      await expect(
-        service.download(DOCUMENT_ID, adminUser),
-      ).rejects.toBeInstanceOf(ConflictException);
+      await expect(service.download(DOCUMENT_ID, adminUser)).rejects.toThrow(
+        new ConflictException(
+          "O documento ainda está sendo gerado. Tente de novo em instantes",
+        ),
+      );
+      expect(logged).toHaveBeenCalledWith(
+        `PDF do termo ${DOCUMENT_ID} registrado como gerado, mas o arquivo não foi lido`,
+      );
+      expect(auditMock.record).not.toHaveBeenCalled();
+      logged.mockRestore();
     });
 
     it("com PDF: devolve os bytes e audita TERM_PDF_DOWNLOADED", async () => {
@@ -285,6 +328,7 @@ describe("TermPdfService", () => {
       prismaMock.termDocument.findFirst.mockResolvedValue({
         id: DOCUMENT_ID,
         clientId: "client-1",
+        status: "SIGNED",
         pdfGeneratedAt: new Date(),
       });
       fileMock.read.mockResolvedValue(bytes);
@@ -315,6 +359,116 @@ describe("TermPdfService", () => {
 
       await expect(
         service.download(DOCUMENT_ID, adminUser),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe("isPdfFailed", () => {
+    const state = (active: boolean | null, latest: string | null) =>
+      prismaMock.$queryRaw.mockResolvedValue([{ active, latest }]);
+    const signed = { id: DOCUMENT_ID, status: "SIGNED", pdfGeneratedAt: null };
+
+    it("última tarefa FAILED e nenhuma na fila: true (uma consulta só)", async () => {
+      state(false, "FAILED");
+
+      await expect(service.isPdfFailed(signed as never)).resolves.toBe(true);
+      expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
+      const [sql, ...values] = prismaMock.$queryRaw.mock.calls[0] as [
+        string[],
+        ...unknown[],
+      ];
+      expect(sql.join(" ")).toContain("payload->>'documentId'");
+      expect(values).toEqual(["term.generate-pdf", DOCUMENT_ID]);
+    });
+
+    it("revogado sem PDF e tarefa FAILED: true", async () => {
+      state(false, "FAILED");
+      await expect(
+        service.isPdfFailed({ ...signed, status: "REVOKED" } as never),
+      ).resolves.toBe(true);
+    });
+
+    it("ainda na fila, ou nova tentativa depois da falha: false", async () => {
+      state(true, "FAILED");
+      await expect(service.isPdfFailed(signed as never)).resolves.toBe(false);
+      state(true, "PENDING");
+      await expect(service.isPdfFailed(signed as never)).resolves.toBe(false);
+    });
+
+    it("sem nenhuma tarefa: false", async () => {
+      state(null, null);
+      await expect(service.isPdfFailed(signed as never)).resolves.toBe(false);
+    });
+
+    it("com PDF ou não assinado: false sem consultar a fila", async () => {
+      await expect(
+        service.isPdfFailed({ ...signed, pdfGeneratedAt: new Date() } as never),
+      ).resolves.toBe(false);
+      await expect(
+        service.isPdfFailed({ ...signed, status: "AWAITING_CLIENT" } as never),
+      ).resolves.toBe(false);
+      expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("retry", () => {
+    const NO_RETRY = new ConflictException(
+      "O documento não precisa ser gerado de novo",
+    );
+    const stored = (over: Record<string, unknown> = {}) =>
+      prismaMock.termDocument.findFirst.mockResolvedValue({
+        id: DOCUMENT_ID,
+        status: "SIGNED",
+        pdfGeneratedAt: null,
+        ...over,
+      });
+
+    it("assinado, sem PDF e sem tarefa na fila: enfileira a geração de novo", async () => {
+      stored();
+      prismaMock.$queryRaw.mockResolvedValue([
+        { active: false, latest: "FAILED" },
+      ]);
+
+      await service.retry(DOCUMENT_ID, adminUser);
+
+      expect(prismaMock.termDocument.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: DOCUMENT_ID, companyId: COMPANY_ID },
+        }),
+      );
+      expect(queueMock.enqueue).toHaveBeenCalledWith("term.generate-pdf", {
+        documentId: DOCUMENT_ID,
+      });
+    });
+
+    it("tarefa ainda na fila: 409 sem enfileirar", async () => {
+      stored();
+      prismaMock.$queryRaw.mockResolvedValue([
+        { active: true, latest: "RUNNING" },
+      ]);
+
+      await expect(service.retry(DOCUMENT_ID, adminUser)).rejects.toThrow(
+        NO_RETRY,
+      );
+      expect(queueMock.enqueue).not.toHaveBeenCalled();
+    });
+
+    it("já tem PDF ou não está assinado: 409 sem enfileirar", async () => {
+      stored({ pdfGeneratedAt: new Date() });
+      await expect(service.retry(DOCUMENT_ID, adminUser)).rejects.toThrow(
+        NO_RETRY,
+      );
+      stored({ status: "AWAITING_BOTH" });
+      await expect(service.retry(DOCUMENT_ID, adminUser)).rejects.toThrow(
+        NO_RETRY,
+      );
+      expect(queueMock.enqueue).not.toHaveBeenCalled();
+    });
+
+    it("termo de outra empresa ou inexistente: 404", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue(null);
+      await expect(
+        service.retry(DOCUMENT_ID, adminUser),
       ).rejects.toBeInstanceOf(NotFoundException);
     });
   });

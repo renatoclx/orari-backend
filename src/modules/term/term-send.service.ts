@@ -21,6 +21,7 @@ import type { MergedField, TermField } from "./term-fill";
 import {
   fillTermDoc,
   mergeFields,
+  mergeKeyOf,
   missingVariables,
   resolveVariables,
 } from "./term-fill";
@@ -43,11 +44,12 @@ type PreparedTerm = {
   subtitle: string | null;
   body: TermDoc;
   checkItems: CheckItem[];
+  // Só os campos deste modelo: o documento não carrega os dos outros do lote.
+  fields: FrozenField[];
 };
 
 type Prepared = {
   terms: PreparedTerm[];
-  fields: FrozenField[];
   client: { name: string; document: string; birthDate: string };
   professional: { name: string; registration: string | null };
 };
@@ -161,7 +163,7 @@ export class TermSendService {
         const content = JSON.stringify({
           body: term.body,
           checkItems: term.checkItems,
-          fields: prepared.fields,
+          fields: term.fields,
           client: prepared.client,
           professional: prepared.professional,
         });
@@ -318,6 +320,9 @@ export class TermSendService {
 
     const terms = templates.map((template): PreparedTerm => {
       const version = template.versions[0];
+      const ownKeys = new Set(
+        (version.fields as TermField[]).map((field) => mergeKeyOf(field)),
+      );
       return {
         templateId: template.id,
         templateVersionId: version.id,
@@ -331,18 +336,20 @@ export class TermSendService {
           version.fields as TermField[],
         ),
         checkItems: version.checkItems as CheckItem[],
+        // Rótulo e tipo congelados com o valor: o detalhe não relê o modelo.
+        fields: merged
+          .filter(({ mergeKey }) => ownKeys.has(mergeKey))
+          .map(({ mergeKey, label, type }) => ({
+            mergeKey,
+            label,
+            type,
+            value: fieldValues[mergeKey],
+          })),
       };
     });
 
     return {
       terms,
-      // Rótulo e tipo congelados com o valor: o detalhe não relê o modelo.
-      fields: merged.map(({ mergeKey, label, type }) => ({
-        mergeKey,
-        label,
-        type,
-        value: fieldValues[mergeKey],
-      })),
       client: {
         name: client.name,
         document: client.document,

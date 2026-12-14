@@ -47,7 +47,8 @@ describe("JobRunner", () => {
     expect(tx.$queryRaw.mock.calls[0]).toContain(10);
     expect(tx.backgroundJob.updateMany).toHaveBeenCalledWith({
       where: { id: { in: ["j1"] } },
-      data: { status: "RUNNING" },
+      // updatedAt explícito: é dele que a reserva (lease) depende.
+      data: { status: "RUNNING", updatedAt: NOW },
     });
     expect(handle).toHaveBeenCalledWith({ a: 1 });
     expect(prisma.backgroundJob.update).toHaveBeenCalledWith({
@@ -108,6 +109,66 @@ describe("JobRunner", () => {
     });
   });
 
+  it("tarefa que chega a FAILED depois de falhar é registrada como erro", async () => {
+    const logged = vi
+      .spyOn(Logger.prototype, "error")
+      .mockImplementation(() => undefined);
+    const { runner } = setup([job({ attempts: MAX_ATTEMPTS - 1 })]);
+    runner.register({
+      type: "x",
+      handle: vi.fn().mockRejectedValue(new Error("boom")),
+    });
+
+    await runner.runDue(NOW);
+
+    expect(logged).toHaveBeenCalledWith(
+      "Tarefa x (j1) desistiu após 5 tentativas: boom",
+    );
+  });
+
+  it("falha que ainda será tentada de novo não registra desistência", async () => {
+    const logged = vi
+      .spyOn(Logger.prototype, "error")
+      .mockImplementation(() => undefined);
+    const { runner } = setup([job({ attempts: 1 })]);
+    runner.register({
+      type: "x",
+      handle: vi.fn().mockRejectedValue(new Error("boom")),
+    });
+
+    await runner.runDue(NOW);
+
+    expect(logged).not.toHaveBeenCalledWith(
+      expect.stringContaining("desistiu"),
+    );
+  });
+
+  it("retomada que chega a FAILED é registrada como erro", async () => {
+    const logged = vi
+      .spyOn(Logger.prototype, "error")
+      .mockImplementation(() => undefined);
+    const { runner } = setup([
+      job({ status: "RUNNING", attempts: MAX_ATTEMPTS - 1 }),
+    ]);
+
+    await runner.runDue(NOW);
+
+    expect(logged).toHaveBeenCalledWith(
+      "Tarefa x (j1) desistiu após 5 tentativas: Tempo esgotado",
+    );
+  });
+
+  it("tipo sem tratador é registrado como aviso", async () => {
+    const warned = vi
+      .spyOn(Logger.prototype, "warn")
+      .mockImplementation(() => undefined);
+    const { runner } = setup([job({ type: "y" })]);
+
+    await runner.runDue(NOW);
+
+    expect(warned).toHaveBeenCalledWith("Tarefa y (j1) sem tratador");
+  });
+
   it("o cron chama runDue e registra o erro sem lançar", async () => {
     const logged = vi
       .spyOn(Logger.prototype, "error")
@@ -141,7 +202,7 @@ describe("JobRunner", () => {
 
     expect(tx.backgroundJob.update).toHaveBeenCalledWith({
       where: { id: "j1" },
-      data: { attempts: 2, status: "RUNNING" },
+      data: { attempts: 2, status: "RUNNING", updatedAt: NOW },
     });
     expect(handle).toHaveBeenCalled();
     expect(prisma.backgroundJob.update).toHaveBeenCalledWith({

@@ -86,6 +86,17 @@ export class TermController {
     });
   }
 
+  // Gerar o PDF de novo depois de a tarefa desistir: mexe no termo, por isso "Edita".
+  @Post(":id/pdf/retry")
+  @HttpCode(200)
+  @FeatureAction("edit")
+  retryPdf(
+    @Param("id", ParseUUIDPipe) id: string,
+    @CurrentUser() currentUser: AuthenticatedUser,
+  ) {
+    return this.documentService.retryPdf(id, currentUser);
+  }
+
   @Get(":id")
   findOne(
     @Param("id", ParseUUIDPipe) id: string,

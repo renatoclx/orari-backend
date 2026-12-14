@@ -1,6 +1,8 @@
 import {
   ConflictException,
+  Inject,
   Injectable,
+  Logger,
   NotFoundException,
   OnModuleInit,
 } from "@nestjs/common";
@@ -9,7 +11,9 @@ import { createHash } from "node:crypto";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import pdfmake = require("pdfmake");
 import { Prisma } from "../../../generated/prisma/client";
-import { AuditAction } from "../../../generated/prisma/enums";
+import { AuditAction, TermStatus } from "../../../generated/prisma/enums";
+import { JOB_QUEUE } from "../../common/jobs/job-queue";
+import type { JobQueue } from "../../common/jobs/job-queue";
 import { JobRunner } from "../../common/jobs/job-runner";
 import { companyLogoDataUrl } from "../../common/pdf/company-logo";
 import { configurePdfFonts } from "../../common/pdf/pdf-fonts";
@@ -26,6 +30,19 @@ import { buildTermPdf } from "./term-pdf-document";
 export const GENERATE_PDF_JOB = "term.generate-pdf";
 const NOT_READY =
   "O documento ainda está sendo gerado. Tente de novo em instantes";
+const NOT_SIGNED = "Este termo ainda não foi assinado";
+const NO_RETRY = "O documento não precisa ser gerado de novo";
+
+// Só termo assinado (ou assinado e depois revogado) tem PDF.
+const hasPdf = (status: TermStatus) =>
+  status === TermStatus.SIGNED || status === TermStatus.REVOKED;
+
+/** Termo como a decisão "o PDF falhou?" precisa ver. */
+export type PdfCheck = {
+  id: string;
+  status: TermStatus;
+  pdfGeneratedAt: Date | null;
+};
 
 // Tudo que o PDF precisa do termo; o texto sai do conteúdo congelado.
 const pdfSelect = {
@@ -74,6 +91,8 @@ const pdfSelect = {
  */
 @Injectable()
 export class TermPdfService implements OnModuleInit {
+  private readonly logger = new Logger(TermPdfService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly cryptoService: AnamnesisCryptoService,
@@ -81,6 +100,7 @@ export class TermPdfService implements OnModuleInit {
     private readonly files: TermFileStorage,
     private readonly jobRunner: JobRunner,
     private readonly logoStorage: LocalFileStorage,
+    @Inject(JOB_QUEUE) private readonly jobQueue: JobQueue,
   ) {
     configurePdfFonts();
   }
@@ -204,13 +224,22 @@ export class TermPdfService implements OnModuleInit {
   ): Promise<Buffer> {
     const document = await this.prisma.termDocument.findFirst({
       where: { id, companyId: currentUser.companyId },
-      select: { id: true, clientId: true, pdfGeneratedAt: true },
+      select: { id: true, clientId: true, status: true, pdfGeneratedAt: true },
     });
     if (!document) throw new NotFoundException("Termo não encontrado");
+    // "Sendo gerado" só faz sentido para quem já foi assinado.
+    if (!hasPdf(document.status)) throw new ConflictException(NOT_SIGNED);
     if (!document.pdfGeneratedAt) throw new ConflictException(NOT_READY);
 
     const pdf = await this.files.read(document.id);
-    if (!pdf) throw new ConflictException(NOT_READY);
+    if (!pdf) {
+      // Registrado como gerado sem arquivo legível: não se resolve sozinho,
+      // alguém precisa olhar (disco, backup ou chave).
+      this.logger.error(
+        `PDF do termo ${document.id} registrado como gerado, mas o arquivo não foi lido`,
+      );
+      throw new ConflictException(NOT_READY);
+    }
 
     await this.auditService.record({
       companyId: currentUser.companyId,
@@ -222,5 +251,48 @@ export class TermPdfService implements OnModuleInit {
       ip,
     });
     return pdf;
+  }
+
+  /**
+   * O PDF desistiu: assinado, sem arquivo e a última tarefa de geração está
+   * FAILED sem outra na fila. A tela usa para oferecer "gerar de novo".
+   */
+  async isPdfFailed(document: PdfCheck): Promise<boolean> {
+    if (!hasPdf(document.status) || document.pdfGeneratedAt) return false;
+    const { active, latest } = await this.generateJobState(document.id);
+    return !active && latest === "FAILED";
+  }
+
+  /**
+   * Põe a geração do PDF na fila de novo (depois de a tarefa desistir). Só
+   * quando falta o PDF de um termo assinado e não há tarefa na fila; senão 409.
+   */
+  async retry(id: string, currentUser: AuthenticatedUser): Promise<void> {
+    const document = await this.prisma.termDocument.findFirst({
+      where: { id, companyId: currentUser.companyId },
+      select: { id: true, status: true, pdfGeneratedAt: true },
+    });
+    if (!document) throw new NotFoundException("Termo não encontrado");
+    if (!hasPdf(document.status) || document.pdfGeneratedAt) {
+      throw new ConflictException(NO_RETRY);
+    }
+    const { active } = await this.generateJobState(document.id);
+    if (active) throw new ConflictException(NO_RETRY);
+
+    await this.jobQueue.enqueue(GENERATE_PDF_JOB, { documentId: document.id });
+  }
+
+  // Uma consulta: se há tarefa de geração na fila e a situação da mais recente.
+  private async generateJobState(
+    documentId: string,
+  ): Promise<{ active: boolean; latest: string | null }> {
+    const [row] = await this.prisma.$queryRaw<
+      { active: boolean | null; latest: string | null }[]
+    >`
+      SELECT bool_or(status IN ('PENDING', 'RUNNING')) AS active,
+             (array_agg(status::text ORDER BY "createdAt" DESC))[1] AS latest
+      FROM background_jobs
+      WHERE type = ${GENERATE_PDF_JOB} AND payload->>'documentId' = ${documentId}`;
+    return { active: row?.active ?? false, latest: row?.latest ?? null };
   }
 }

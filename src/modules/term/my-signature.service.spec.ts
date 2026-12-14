@@ -21,7 +21,10 @@ describe("MySignatureService", () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
-    prismaMock.user.findUnique.mockResolvedValue({ peopleId: "prof-1" });
+    prismaMock.user.findUnique.mockResolvedValue({
+      peopleId: "prof-1",
+      people: { type: "PROFESSIONAL" },
+    });
     const module = await Test.createTestingModule({
       providers: [
         MySignatureService,
@@ -60,11 +63,27 @@ describe("MySignatureService", () => {
   });
 
   it("usuário sem vínculo com profissional: 403", async () => {
-    prismaMock.user.findUnique.mockResolvedValue({ peopleId: null });
+    prismaMock.user.findUnique.mockResolvedValue({
+      peopleId: null,
+      people: null,
+    });
     const error = new ForbiddenException(
       "Só quem é profissional tem assinatura",
     );
     await expect(service.get(adminUser)).rejects.toThrow(error);
     await expect(service.save(adminUser, PNG)).rejects.toThrow(error);
+  });
+
+  it("vínculo com pessoa que não é profissional: 403", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      peopleId: "client-1",
+      people: { type: "CLIENT" },
+    });
+    const error = new ForbiddenException(
+      "Só quem é profissional tem assinatura",
+    );
+    await expect(service.get(adminUser)).rejects.toThrow(error);
+    await expect(service.save(adminUser, PNG)).rejects.toThrow(error);
+    expect(prismaMock.people.update).not.toHaveBeenCalled();
   });
 });

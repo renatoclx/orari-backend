@@ -246,6 +246,65 @@ describe("TermSendService", () => {
       expect(signMock.signAsProfessional).not.toHaveBeenCalled();
     });
 
+    it("cada documento congela só os campos do próprio modelo", async () => {
+      // Dois modelos com campos diferentes (sem rótulo em comum).
+      prismaMock.termTemplate.findMany.mockResolvedValue([
+        templates[0],
+        {
+          id: T2,
+          versions: [
+            version(
+              T2,
+              "Termo B",
+              [
+                {
+                  key: "area",
+                  label: "Área tratada",
+                  type: "TEXT",
+                  required: true,
+                },
+              ],
+              doc(field("area")),
+            ),
+          ],
+        },
+      ]);
+      const areaKey = "TEXT:area tratada";
+
+      await service.send(
+        {
+          ...dto,
+          fieldValues: { [dateKey]: "2026-12-20", [areaKey]: "Rosto" },
+        },
+        adminUser,
+      );
+
+      const [first, second] = prismaMock.termDocument.create.mock.calls.map(
+        (call) =>
+          JSON.parse(
+            crypto.decrypt(
+              (call[0] as { data: { content: string } }).data.content,
+            ),
+          ) as Content,
+      );
+      expect(first.fields).toEqual([
+        {
+          mergeKey: dateKey,
+          label: "Data do retorno",
+          type: "DATE",
+          value: "2026-12-20",
+        },
+      ]);
+      expect(second.fields).toEqual([
+        {
+          mergeKey: areaKey,
+          label: "Área tratada",
+          type: "TEXT",
+          value: "Rosto",
+        },
+      ]);
+    });
+
     it("com signNow assina cada documento como profissional e devolve a nova situação", async () => {
       signMock.signAsProfessional.mockResolvedValue("AWAITING_CLIENT");
 

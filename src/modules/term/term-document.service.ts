@@ -19,6 +19,7 @@ import { FindTermsQueryDto } from "./dto/find-terms-query.dto";
 import { SignInPersonDto } from "./dto/sign-in-person.dto";
 import type { TermDoc } from "./term-content-rules";
 import { frozenFields, readFrozenContent } from "./term-frozen-content";
+import { TermPdfService } from "./term-pdf.service";
 import { TermSignService } from "./term-sign.service";
 import { canCancel, canRevoke } from "./term-status";
 
@@ -37,6 +38,8 @@ export type TermListItem = {
 };
 
 export type TermDetail = TermListItem & {
+  // A geração do PDF desistiu; a tela oferece "gerar de novo" (POST :id/pdf/retry).
+  pdfFailed: boolean;
   subtitle: string | null;
   body: TermDoc;
   checkItems: { key: string; label: string }[];
@@ -129,6 +132,7 @@ export class TermDocumentService {
     private readonly cryptoService: AnamnesisCryptoService,
     private readonly auditService: AuditService,
     private readonly signService: TermSignService,
+    private readonly pdfService: TermPdfService,
   ) {}
 
   async findAll(
@@ -203,8 +207,10 @@ export class TermDocumentService {
     );
 
     const item = this.toListItem(document);
+    const pdfFailed = await this.pdfService.isPdfFailed(document);
     return {
       ...item,
+      pdfFailed,
       // Nomes do envio: o documento não muda se o cadastro mudar depois.
       client: { id: document.clientId, name: content.client.name },
       professional: {
@@ -260,6 +266,15 @@ export class TermDocumentService {
     userAgent?: string,
   ): Promise<TermDetail> {
     await this.signService.signInPerson(id, dto, currentUser, ip, userAgent);
+    return this.findOne(id, currentUser);
+  }
+
+  // A tarefa do PDF desistiu: enfileira de novo e devolve o detalhe atualizado.
+  async retryPdf(
+    id: string,
+    currentUser: AuthenticatedUser,
+  ): Promise<TermDetail> {
+    await this.pdfService.retry(id, currentUser);
     return this.findOne(id, currentUser);
   }
 

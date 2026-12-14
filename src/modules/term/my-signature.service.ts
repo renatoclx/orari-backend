@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable } from "@nestjs/common";
 import type { AuthenticatedUser } from "../../common/interfaces/authenticated-user.interface";
+import { PeopleType } from "../../../generated/prisma/enums";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AnamnesisCryptoService } from "../anamnesis/anamnesis-crypto.service";
 import { validateSignatureImage } from "./term-signature-image";
@@ -37,13 +38,17 @@ export class MySignatureService {
     });
   }
 
-  // A assinatura pertence ao profissional que o usuário representa.
+  // A assinatura pertence ao profissional que o usuário representa; vínculo com
+  // outro tipo de pessoa não dá assinatura (ela sairia no termo como profissional).
   private async professionalOf(user: AuthenticatedUser): Promise<string> {
     const account = await this.prisma.user.findUnique({
       where: { id: user.id },
-      select: { peopleId: true },
+      select: { peopleId: true, people: { select: { type: true } } },
     });
-    if (!account?.peopleId) {
+    if (
+      !account?.peopleId ||
+      account.people?.type !== PeopleType.PROFESSIONAL
+    ) {
       throw new ForbiddenException("Só quem é profissional tem assinatura");
     }
     return account.peopleId;

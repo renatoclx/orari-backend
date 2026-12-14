@@ -11,6 +11,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { AnamnesisCryptoService } from "../anamnesis/anamnesis-crypto.service";
 import { AuditService } from "../audit/audit.service";
 import { TermDocumentService } from "./term-document.service";
+import { TermPdfService } from "./term-pdf.service";
 import { TermSignService } from "./term-sign.service";
 
 const crypto = new AnamnesisCryptoService({
@@ -83,6 +84,7 @@ describe("TermDocumentService", () => {
   };
   const auditMock = { record: vi.fn() };
   const signMock = { signAsProfessional: vi.fn(), signInPerson: vi.fn() };
+  const pdfMock = { isPdfFailed: vi.fn(), retry: vi.fn() };
 
   beforeEach(async () => {
     vi.resetAllMocks();
@@ -94,6 +96,7 @@ describe("TermDocumentService", () => {
     );
     prismaMock.termDocument.findFirst.mockResolvedValue(row());
     prismaMock.termDocument.updateMany.mockResolvedValue({ count: 1 });
+    pdfMock.isPdfFailed.mockResolvedValue(false);
     prismaMock.user.findUnique.mockResolvedValue({ peopleId: "prof-1" });
     prismaMock.user.findMany.mockResolvedValue([
       { id: "admin-1", name: "Ana Paula" },
@@ -106,6 +109,7 @@ describe("TermDocumentService", () => {
         { provide: AnamnesisCryptoService, useValue: crypto },
         { provide: AuditService, useValue: auditMock },
         { provide: TermSignService, useValue: signMock },
+        { provide: TermPdfService, useValue: pdfMock },
       ],
     }).compile();
     service = module.get(TermDocumentService);
@@ -182,6 +186,9 @@ describe("TermDocumentService", () => {
       });
       // A listagem não abre o conteúdo cifrado.
       expect(result.items[0]).not.toHaveProperty("body");
+      // Nem consulta a fila de tarefas (pdfFailed é só do detalhe).
+      expect(result.items[0]).not.toHaveProperty("pdfFailed");
+      expect(pdfMock.isPdfFailed).not.toHaveBeenCalled();
     });
 
     it("sem filtros: só a empresa", async () => {
@@ -226,6 +233,7 @@ describe("TermDocumentService", () => {
         sentAt: SENT,
         signedAt: { professional: null, client: CLIENT_SIGNED },
         pdfReady: false,
+        pdfFailed: false,
         body: frozen.body,
         checkItems: frozen.checkItems,
         // Documento no formato antigo (só fieldValues): rótulo vem da chave.
@@ -322,10 +330,40 @@ describe("TermDocumentService", () => {
       ).toBe(false);
     });
 
+    it("pdfFailed vem da fila de tarefas, consultada com o próprio termo", async () => {
+      const signed = row({ status: "SIGNED" });
+      prismaMock.termDocument.findFirst.mockResolvedValue(signed);
+      pdfMock.isPdfFailed.mockResolvedValue(true);
+
+      const detail = await service.findOne("doc-1", adminUser);
+
+      expect(detail.pdfFailed).toBe(true);
+      expect(detail.pdfReady).toBe(false);
+      expect(pdfMock.isPdfFailed).toHaveBeenCalledWith(signed);
+    });
+
     it("termo de outra empresa: 404", async () => {
       prismaMock.termDocument.findFirst.mockResolvedValue(null);
       await expect(service.findOne("doc-1", adminUser)).rejects.toThrow(
         new NotFoundException("Termo não encontrado"),
+      );
+    });
+  });
+
+  describe("retryPdf", () => {
+    it("põe a geração de novo na fila e devolve o detalhe", async () => {
+      const detail = await service.retryPdf("doc-1", adminUser);
+
+      expect(pdfMock.retry).toHaveBeenCalledWith("doc-1", adminUser);
+      expect(detail.id).toBe("doc-1");
+    });
+
+    it("recusa da geração (409) chega a quem chamou", async () => {
+      pdfMock.retry.mockRejectedValue(
+        new ConflictException("O documento não precisa ser gerado de novo"),
+      );
+      await expect(service.retryPdf("doc-1", adminUser)).rejects.toThrow(
+        "O documento não precisa ser gerado de novo",
       );
     });
   });
