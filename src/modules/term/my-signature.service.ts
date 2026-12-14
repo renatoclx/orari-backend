@@ -3,6 +3,7 @@ import type { AuthenticatedUser } from "../../common/interfaces/authenticated-us
 import { PeopleType } from "../../../generated/prisma/enums";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AnamnesisCryptoService } from "../anamnesis/anamnesis-crypto.service";
+import type { TermSignatureStyleValue } from "./dto/term-signature-style";
 import { validateSignatureImage } from "./term-signature-image";
 
 /**
@@ -16,25 +17,37 @@ export class MySignatureService {
     private readonly cryptoService: AnamnesisCryptoService,
   ) {}
 
-  async get(user: AuthenticatedUser): Promise<{ image: string | null }> {
+  async get(user: AuthenticatedUser): Promise<{
+    image: string | null;
+    style: TermSignatureStyleValue | null;
+  }> {
     const peopleId = await this.professionalOf(user);
     const person = await this.prisma.people.findUnique({
       where: { id: peopleId },
-      select: { signatureImage: true },
+      select: { signatureImage: true, signatureStyle: true },
     });
     return {
       image: person?.signatureImage
         ? this.cryptoService.decrypt(person.signatureImage)
         : null,
+      style: person?.signatureImage ? (person.signatureStyle ?? "DRAWN") : null,
     };
   }
 
-  async save(user: AuthenticatedUser, image: string): Promise<void> {
+  async save(
+    user: AuthenticatedUser,
+    image: string,
+    style: TermSignatureStyleValue = "DRAWN",
+  ): Promise<void> {
     const peopleId = await this.professionalOf(user);
     validateSignatureImage(image);
     await this.prisma.people.update({
       where: { id: peopleId },
-      data: { signatureImage: this.cryptoService.encrypt(image) },
+      // Imagem e forma andam juntas: a forma diz como o PNG foi feito.
+      data: {
+        signatureImage: this.cryptoService.encrypt(image),
+        signatureStyle: style,
+      },
     });
   }
 

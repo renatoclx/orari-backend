@@ -3,6 +3,7 @@ import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 import { describe, expect, it } from "vitest";
 import { FindTermsQueryDto } from "./find-terms-query.dto";
+import { SaveSignatureDto } from "./save-signature.dto";
 import { SignInPersonDto } from "./sign-in-person.dto";
 import { TermReasonDto } from "./term-reason.dto";
 
@@ -94,5 +95,30 @@ describe("FindTermsQueryDto", () => {
         from: "ontem",
       }),
     ).resolves.toEqual(["clientId", "status", "from"]);
+  });
+});
+
+describe("SaveSignatureDto e SignInPersonDto: style", () => {
+  const save = { image: "data:image/png;base64,AAAA" };
+
+  it("style é opcional e aceita DRAWN e TYPED", async () => {
+    await expect(errorsFor(SaveSignatureDto, save)).resolves.toEqual([]);
+    for (const style of ["DRAWN", "TYPED"]) {
+      await expect(
+        errorsFor(SaveSignatureDto, { ...save, style }),
+      ).resolves.toEqual([]);
+      await expect(
+        errorsFor(SignInPersonDto, { ...signIn, style }),
+      ).resolves.toEqual([]);
+    }
+  });
+
+  it("recusa style fora da lista", async () => {
+    await expect(
+      errorsFor(SaveSignatureDto, { ...save, style: "SCRIBBLE" }),
+    ).resolves.toEqual(["style"]);
+    await expect(
+      errorsFor(SignInPersonDto, { ...signIn, style: "typed" }),
+    ).resolves.toEqual(["style"]);
   });
 });

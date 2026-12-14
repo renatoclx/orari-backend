@@ -28,13 +28,17 @@ import { PeopleAddressDto } from "./dto/people-address.dto";
 import { PeopleContactDto } from "./dto/people-contact.dto";
 import { UpdatePeopleDto } from "./dto/update-people.dto";
 
-export type PublicPeople = Omit<People, "normalizedName" | "signatureImage">;
+export type PublicPeople = Omit<
+  People,
+  "normalizedName" | "signatureImage" | "signatureStyle"
+>;
 
-// normalizedName existe só para a busca; signatureImage (cifrada) é lida apenas
-// por "Minha assinatura" e pela assinatura do termo. Nenhuma sai nas respostas.
+// normalizedName existe só para a busca; signatureImage (cifrada) e signatureStyle são lidas
+// apenas por "Minha assinatura" e pela assinatura do termo. Nenhuma sai nas respostas.
 const omitSearchColumn = {
   normalizedName: true,
   signatureImage: true,
+  signatureStyle: true,
 } as const;
 
 // Pasta das fotos dentro do armazenamento de arquivos.

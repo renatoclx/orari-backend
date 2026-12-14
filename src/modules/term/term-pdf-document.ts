@@ -28,6 +28,7 @@ export interface TermPdfInput {
     image: string;
     signedAt: Date;
     method: "PANEL" | "IN_PERSON";
+    style: "DRAWN" | "TYPED";
     ip: string | null;
     userAgent: string | null;
     panelUserName: string | null;
@@ -50,6 +51,11 @@ const ORDERED_TYPES: Record<string, string> = {
 const METHOD_LABELS = {
   PANEL: "No painel",
   IN_PERSON: "Presencialmente, neste aparelho",
+} as const;
+
+const STYLE_LABELS = {
+  DRAWN: "Desenhada",
+  TYPED: "Digitada",
 } as const;
 
 // Texto do parágrafo: nós vizinhos (ex.: "Eu, " + "Maria") viram trechos do
@@ -209,6 +215,7 @@ function receipt(input: TermPdfInput): Content[] {
       row("Quem", partyOf(signature.role)),
       row("Quando", formatDateTime(signature.signedAt, timeZone)),
       row("Como", METHOD_LABELS[signature.method]),
+      row("Tipo de assinatura", STYLE_LABELS[signature.style]),
       ...(signature.ip ? [row("IP", signature.ip)] : []),
       ...(signature.userAgent ? [row("Aparelho", signature.userAgent)] : []),
       ...(signature.panelUserName

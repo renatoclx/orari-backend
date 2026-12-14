@@ -1,4 +1,8 @@
-import { IsArray, IsString, Matches } from "class-validator";
+import { IsArray, IsIn, IsOptional, IsString, Matches } from "class-validator";
+import {
+  TERM_SIGNATURE_STYLES,
+  type TermSignatureStyleValue,
+} from "./term-signature-style";
 
 /** Assinatura do cliente no aparelho da empresa ("Assinar neste aparelho"). */
 export class SignInPersonDto {
@@ -14,6 +18,11 @@ export class SignInPersonDto {
   // O conteúdo (PNG, tamanho) é conferido por validateSignatureImage.
   @IsString()
   image!: string;
+
+  // Ausente = DRAWN (clientes antigos só desenham).
+  @IsOptional()
+  @IsIn(TERM_SIGNATURE_STYLES)
+  style?: TermSignatureStyleValue;
 
   // Chaves dos itens que o cliente marcou; os itens são opcionais (pode vir vazia).
   @IsArray()

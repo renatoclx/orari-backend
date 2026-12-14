@@ -7,6 +7,7 @@ import {
 import type { Prisma } from "../../../generated/prisma/client";
 import {
   AuditAction,
+  TermSignatureStyle,
   TermSignMethod,
   TermSignerRole,
   TermStatus,
@@ -49,6 +50,7 @@ export type TermDetail = TermListItem & {
   signatures: {
     role: TermSignerRole;
     method: TermSignMethod;
+    style: TermSignatureStyle;
     signedAt: Date;
     panelUserName: string | null;
   }[];
@@ -87,6 +89,7 @@ const detailSelect = {
     select: {
       role: true,
       method: true,
+      style: true,
       signedAt: true,
       panelUserId: true,
       checkedItems: true,
@@ -231,6 +234,7 @@ export class TermDocumentService {
       signatures: document.signatures.map((signature) => ({
         role: signature.role,
         method: signature.method,
+        style: signature.style,
         signedAt: signature.signedAt,
         panelUserName: signature.panelUserId
           ? (nameOf.get(signature.panelUserId) ?? null)

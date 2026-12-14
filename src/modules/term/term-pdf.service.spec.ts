@@ -47,6 +47,7 @@ const frozen = {
 const signature = (role: string, over: Record<string, unknown> = {}) => ({
   role,
   method: role === "CLIENT" ? "IN_PERSON" : "PANEL",
+  style: role === "CLIENT" ? "DRAWN" : "TYPED",
   image: crypto.encrypt(PNG),
   signedAt: new Date("2026-12-10T13:05:00Z"),
   ip: "10.0.0.1",

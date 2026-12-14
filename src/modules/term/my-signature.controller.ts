@@ -28,6 +28,6 @@ export class MySignatureController {
     @Body() dto: SaveSignatureDto,
     @CurrentUser() currentUser: AuthenticatedUser,
   ): Promise<void> {
-    await this.mySignatureService.save(currentUser, dto.image);
+    await this.mySignatureService.save(currentUser, dto.image, dto.style);
   }
 }

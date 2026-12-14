@@ -176,6 +176,7 @@ export class TermPdfService implements OnModuleInit {
         image: this.cryptoService.decrypt(signature.image),
         signedAt: signature.signedAt,
         method: signature.method,
+        style: signature.style,
         ip: signature.ip,
         userAgent: signature.userAgent,
         panelUserName: signature.panelUserId

@@ -58,6 +58,7 @@ const row = (over: Record<string, unknown> = {}) => ({
 const proSignature = {
   role: "PROFESSIONAL",
   method: "PANEL",
+  style: "TYPED",
   signedAt: PRO_SIGNED,
   panelUserId: "admin-1",
   checkedItems: null,
@@ -65,6 +66,7 @@ const proSignature = {
 const clientSignature = {
   role: "CLIENT",
   method: "IN_PERSON",
+  style: "DRAWN",
   signedAt: CLIENT_SIGNED,
   panelUserId: "secretaria-1",
   checkedItems: ["imagem"],
@@ -286,6 +288,7 @@ describe("TermDocumentService", () => {
           {
             role: "CLIENT",
             method: "IN_PERSON",
+            style: "DRAWN",
             signedAt: CLIENT_SIGNED,
             panelUserName: "Júlia Recepção",
           },

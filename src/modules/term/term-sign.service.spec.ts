@@ -59,6 +59,14 @@ async function buildService(): Promise<TermSignService> {
 const statusOf = (error: unknown) =>
   (error as { getStatus(): number }).getStatus();
 
+// Forma gravada na n-ésima assinatura criada no teste.
+const createdStyle = (call: number) =>
+  (
+    tx.termSignature.create.mock.calls[call][0] as {
+      data: { style: string };
+    }
+  ).data.style;
+
 describe("TermSignService.signAsProfessional", () => {
   let service: TermSignService;
   const doc = (status: string) => ({
@@ -81,7 +89,10 @@ describe("TermSignService.signAsProfessional", () => {
     tx.termDocument.findFirst.mockResolvedValue(doc("AWAITING_BOTH"));
     tx.termDocument.updateMany.mockResolvedValue({ count: 1 });
     tx.user.findUnique.mockResolvedValue({ peopleId: "prof-1" });
-    tx.people.findUnique.mockResolvedValue({ signatureImage: "v1:cifrada" });
+    tx.people.findUnique.mockResolvedValue({
+      signatureImage: "v1:cifrada",
+      signatureStyle: "DRAWN",
+    });
     service = await buildService();
   });
 
@@ -99,6 +110,7 @@ describe("TermSignService.signAsProfessional", () => {
         documentId: "doc-1",
         role: "PROFESSIONAL",
         method: "PANEL",
+        style: "DRAWN",
         image: "v1:cifrada",
         ip: "10.0.0.1",
         userAgent: "Mozilla",
@@ -122,6 +134,23 @@ describe("TermSignService.signAsProfessional", () => {
       tx,
     );
     expect(queueMock.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("usa a forma da assinatura salva; sem forma registrada, DRAWN", async () => {
+    tx.people.findUnique.mockResolvedValue({
+      signatureImage: "v1:cifrada",
+      signatureStyle: "TYPED",
+    });
+    await sign();
+    expect(createdStyle(0)).toBe("TYPED");
+
+    tx.termDocument.findFirst.mockResolvedValue(doc("AWAITING_BOTH"));
+    tx.people.findUnique.mockResolvedValue({
+      signatureImage: "v1:cifrada",
+      signatureStyle: null,
+    });
+    await sign();
+    expect(createdStyle(1)).toBe("DRAWN");
   });
 
   it("cliente já assinou: vira SIGNED e cria uma tarefa de PDF na transação", async () => {
@@ -263,6 +292,7 @@ describe("TermSignService.signInPerson", () => {
       documentId: "doc-1",
       role: "CLIENT",
       method: "IN_PERSON",
+      style: "DRAWN",
       ip: "10.0.0.2",
       userAgent: "Tablet",
       panelUserId: adminUser.id,
@@ -294,6 +324,11 @@ describe("TermSignService.signInPerson", () => {
     );
     // Sem erros anteriores, não há tentativa a zerar.
     expect(prismaMock.termDocument.update).not.toHaveBeenCalled();
+  });
+
+  it("grava a forma informada pelo cliente (digitada)", async () => {
+    await sign({ style: "TYPED" });
+    expect(createdStyle(0)).toBe("TYPED");
   });
 
   it("cliente assina primeiro: aguarda o profissional, sem tarefa de PDF", async () => {

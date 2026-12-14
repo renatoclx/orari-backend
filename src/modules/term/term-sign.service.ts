@@ -23,6 +23,7 @@ import { AnamnesisCryptoService } from "../anamnesis/anamnesis-crypto.service";
 import { AuditService } from "../audit/audit.service";
 import { SignInPersonDto } from "./dto/sign-in-person.dto";
 import { readFrozenContent } from "./term-frozen-content";
+import type { TermSignatureStyleValue } from "./dto/term-signature-style";
 import { validateSignatureImage } from "./term-signature-image";
 import { afterSignature } from "./term-status";
 
@@ -36,6 +37,7 @@ const LOCK_MS = 15 * 60 * 1000;
 type SignatureData = {
   role: TermSignerRole;
   method: TermSignMethod;
+  style: TermSignatureStyleValue;
   image: string;
   checkedItems?: string[];
 };
@@ -88,7 +90,7 @@ export class TermSignService {
 
     const person = await tx.people.findUnique({
       where: { id: account.peopleId },
-      select: { signatureImage: true },
+      select: { signatureImage: true, signatureStyle: true },
     });
     if (!person?.signatureImage) {
       throw new BadRequestException("Cadastre sua assinatura antes de assinar");
@@ -100,6 +102,8 @@ export class TermSignService {
       {
         role: "PROFESSIONAL",
         method: "PANEL",
+        // Assinaturas salvas antes da opção digitada não têm forma: eram desenhadas.
+        style: person.signatureStyle ?? "DRAWN",
         // Já está cifrada (Minha assinatura); o termo guarda a cópia do momento.
         image: person.signatureImage,
       },
@@ -168,6 +172,7 @@ export class TermSignService {
         {
           role: "CLIENT",
           method: "IN_PERSON",
+          style: dto.style ?? "DRAWN",
           image: this.cryptoService.encrypt(dto.image),
           checkedItems,
         },
@@ -229,6 +234,7 @@ export class TermSignService {
         documentId: document.id,
         role: signature.role,
         method: signature.method,
+        style: signature.style,
         image: signature.image,
         ip,
         userAgent,

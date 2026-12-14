@@ -259,6 +259,8 @@ model People {
   professionalRegistration String?
   // "Minha assinatura" do profissional: PNG em data URL, cifrado (AES-256-GCM).
   signatureImage           String?
+  // Forma da assinatura salva; null enquanto não há assinatura.
+  signatureStyle           TermSignatureStyle?
   type                     PeopleType
   companyId                String
   createdAt                DateTime   @default(now())
@@ -2013,6 +2015,12 @@ enum TermSignMethod {
   IN_PERSON
 }
 
+// Como a assinatura foi feita; a digitada também vira PNG, o PDF não muda.
+enum TermSignatureStyle {
+  DRAWN
+  TYPED
+}
+
 // Termo enviado a um cliente. O texto preenchido é congelado no envio (nada é
 // relido do modelo ou do cadastro depois) e guardado cifrado.
 model TermDocument {
@@ -2066,6 +2074,8 @@ model TermSignature {
   documentId   String
   role         TermSignerRole
   method       TermSignMethod
+  // Assinaturas anteriores à opção "digitada" são desenhadas.
+  style        TermSignatureStyle @default(DRAWN)
   // PNG em data URL, cifrado.
   image        String
   signedAt     DateTime       @default(now())

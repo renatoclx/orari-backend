@@ -38,20 +38,38 @@ describe("MySignatureService", () => {
   it("devolve a assinatura salva, decifrada", async () => {
     prismaMock.people.findUnique.mockResolvedValue({
       signatureImage: `enc(${PNG})`,
+      signatureStyle: "TYPED",
     });
-    await expect(service.get(adminUser)).resolves.toEqual({ image: PNG });
+    await expect(service.get(adminUser)).resolves.toEqual({
+      image: PNG,
+      style: "TYPED",
+    });
   });
 
   it("sem assinatura salva devolve null", async () => {
-    prismaMock.people.findUnique.mockResolvedValue({ signatureImage: null });
-    await expect(service.get(adminUser)).resolves.toEqual({ image: null });
+    prismaMock.people.findUnique.mockResolvedValue({
+      signatureImage: null,
+      signatureStyle: null,
+    });
+    await expect(service.get(adminUser)).resolves.toEqual({
+      image: null,
+      style: null,
+    });
   });
 
-  it("grava a assinatura cifrada", async () => {
+  it("grava a assinatura cifrada junto com a forma (padrão DRAWN)", async () => {
     await service.save(adminUser, PNG);
     expect(prismaMock.people.update).toHaveBeenCalledWith({
       where: { id: "prof-1" },
-      data: { signatureImage: `enc(${PNG})` },
+      data: { signatureImage: `enc(${PNG})`, signatureStyle: "DRAWN" },
+    });
+  });
+
+  it("grava a forma digitada quando informada", async () => {
+    await service.save(adminUser, PNG, "TYPED");
+    expect(prismaMock.people.update).toHaveBeenCalledWith({
+      where: { id: "prof-1" },
+      data: { signatureImage: `enc(${PNG})`, signatureStyle: "TYPED" },
     });
   });
 

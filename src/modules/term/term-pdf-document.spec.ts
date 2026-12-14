@@ -55,6 +55,7 @@ const input = (over: Partial<TermPdfInput> = {}): TermPdfInput => ({
       image: PNG,
       signedAt: new Date("2026-12-10T13:05:00Z"),
       method: "PANEL",
+      style: "TYPED",
       ip: "10.0.0.1",
       userAgent: "Chrome",
       panelUserName: "Ana Paula",
@@ -64,6 +65,7 @@ const input = (over: Partial<TermPdfInput> = {}): TermPdfInput => ({
       image: PNG,
       signedAt: new Date("2026-12-11T09:00:00Z"),
       method: "IN_PERSON",
+      style: "DRAWN",
       ip: "10.0.0.2",
       userAgent: "Safari",
       panelUserName: "Júlia Recepção",
@@ -188,6 +190,9 @@ describe("buildTermPdf", () => {
     expect(text).toContain(DOCUMENT_ID);
     expect(text).toContain("Consentimento");
     expect(text).toContain("No painel");
+    expect(text).toContain("Tipo de assinatura");
+    expect(text).toContain("Desenhada");
+    expect(text).toContain("Digitada");
     expect(text).toContain("Presencialmente, neste aparelho");
     expect(text).toContain("10.0.0.2");
     expect(text).toContain("Júlia Recepção");
