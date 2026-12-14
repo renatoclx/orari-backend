@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
@@ -11,6 +12,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { AnamnesisCryptoService } from "../anamnesis/anamnesis-crypto.service";
 import { formatAddress } from "../anamnesis/anamnesis-pdf-format";
 import { AuditService } from "../audit/audit.service";
+import { CompanyAccessService } from "../company-access/company-access.service";
 import { PeopleService } from "../people/people.service";
 import { PreviewTermsDto } from "./dto/preview-terms.dto";
 import { SendTermsDto } from "./dto/send-terms.dto";
@@ -93,6 +95,7 @@ export class TermSendService {
     private readonly auditService: AuditService,
     private readonly cryptoService: AnamnesisCryptoService,
     private readonly signService: TermSignService,
+    private readonly companyAccessService: CompanyAccessService,
   ) {}
 
   /** Campos dos modelos escolhidos, juntando os de mesmo rótulo e tipo. */
@@ -125,6 +128,23 @@ export class TermSendService {
     ip?: string,
     userAgent?: string,
   ) {
+    // Assinar é "Edita": o guard da rota só conferiu "Cria".
+    if (
+      dto.signNow &&
+      !(await this.companyAccessService.can(
+        currentUser.companyId,
+        "terms",
+        "edit",
+      ))
+    ) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        error: "Forbidden",
+        code: "FEATURE_NOT_IN_PLAN",
+        message: "Esta funcionalidade não está disponível para a sua empresa",
+      });
+    }
+
     const prepared = await this.prepare(dto, currentUser);
     const batchId = randomUUID();
 

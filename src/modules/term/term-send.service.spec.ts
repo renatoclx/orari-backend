@@ -9,6 +9,7 @@ import {
 import { PrismaService } from "../../prisma/prisma.service";
 import { AnamnesisCryptoService } from "../anamnesis/anamnesis-crypto.service";
 import { AuditService } from "../audit/audit.service";
+import { CompanyAccessService } from "../company-access/company-access.service";
 import { PeopleService } from "../people/people.service";
 import { SendTermsDto } from "./dto/send-terms.dto";
 import { TermSendService } from "./term-send.service";
@@ -126,6 +127,7 @@ describe("TermSendService", () => {
   const peopleMock = { findDetail: vi.fn() };
   const auditMock = { record: vi.fn() };
   const signMock = { signAsProfessional: vi.fn() };
+  const accessMock = { can: vi.fn() };
 
   beforeEach(async () => {
     vi.resetAllMocks();
@@ -139,6 +141,7 @@ describe("TermSendService", () => {
           ? Promise.resolve(professionalPerson)
           : Promise.reject(new NotFoundException("Pessoa não encontrada")),
     );
+    accessMock.can.mockResolvedValue(true);
     prismaMock.termTemplate.findMany.mockResolvedValue(templates);
     prismaMock.company.findUniqueOrThrow.mockResolvedValue({
       corporateReason: "Clínica LTDA",
@@ -165,6 +168,7 @@ describe("TermSendService", () => {
         { provide: AuditService, useValue: auditMock },
         { provide: AnamnesisCryptoService, useValue: crypto },
         { provide: TermSignService, useValue: signMock },
+        { provide: CompanyAccessService, useValue: accessMock },
       ],
     }).compile();
     service = module.get(TermSendService);
@@ -254,6 +258,29 @@ describe("TermSendService", () => {
         "AWAITING_CLIENT",
         "AWAITING_CLIENT",
       ]);
+    });
+
+    it("signNow sem a ação Edita em Termos: 403 antes de gravar qualquer coisa", async () => {
+      accessMock.can.mockResolvedValue(false);
+
+      await expect(
+        service.send({ ...dto, signNow: true }, adminUser),
+      ).rejects.toMatchObject({
+        status: 403,
+        response: {
+          code: "FEATURE_NOT_IN_PLAN",
+          message: "Esta funcionalidade não está disponível para a sua empresa",
+        },
+      });
+      expect(accessMock.can).toHaveBeenCalledWith(COMPANY_ID, "terms", "edit");
+      expect(prismaMock.termDocument.create).not.toHaveBeenCalled();
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("sem signNow não consulta a ação Edita", async () => {
+      accessMock.can.mockResolvedValue(false);
+      await service.send(dto, adminUser);
+      expect(accessMock.can).not.toHaveBeenCalled();
     });
 
     it("cliente inexistente, de outro tipo ou inativo: 404", async () => {

@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 import { AnamnesisModule } from "../anamnesis/anamnesis.module";
+import { CompanyAccessModule } from "../company-access/company-access.module";
 import { PeopleModule } from "../people/people.module";
 import { MySignatureController } from "./my-signature.controller";
 import { MySignatureService } from "./my-signature.service";
@@ -10,8 +11,10 @@ import { TermTemplateController } from "./term-template.controller";
 import { TermTemplateService } from "./term-template.service";
 
 @Module({
-  imports: [AnamnesisModule, PeopleModule],
-  controllers: [TermTemplateController, TermController, MySignatureController],
+  imports: [AnamnesisModule, CompanyAccessModule, PeopleModule],
+  // MySignatureController antes de TermController: a rota fixa /terms/my-signature
+  // precisa vencer a futura GET /terms/:id.
+  controllers: [TermTemplateController, MySignatureController, TermController],
   providers: [
     TermTemplateService,
     TermSendService,

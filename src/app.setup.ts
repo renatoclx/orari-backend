@@ -104,6 +104,10 @@ export function configureApp(app: NestExpressApplication, env: Env): void {
     app.set("trust proxy", proxies);
   }
 
+  // A assinatura desenhada (PNG de até 200 KB) vira ~273 KB em data URL; o limite
+  // padrão de 100 KB recusaria o envio antes da validação da assinatura.
+  app.useBodyParser("json", { limit: "300kb" });
+
   app.use(
     helmet({
       // As fotos e logos de /uploads são exibidas pelo frontend, que está em outra origem.

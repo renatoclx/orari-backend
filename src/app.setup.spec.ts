@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Req } from "@nestjs/common";
+import { Body, Controller, Get, Param, Post, Req } from "@nestjs/common";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,6 +33,12 @@ class ProbeController {
       code,
       clientVersion: "test",
     });
+  }
+
+  // Devolve o tamanho do texto recebido, para testar o limite do corpo.
+  @Post("echo")
+  echo(@Body() body: { text: string }) {
+    return { length: body.text.length };
   }
 
   // Uma resposta com foto, como as da API.
@@ -142,6 +148,21 @@ describe("configureApp", () => {
       const response = await http.get("/probe").set("Origin", "http://x.test");
 
       expect(response.headers["access-control-allow-origin"]).toBeDefined();
+    });
+  });
+
+  describe("corpo JSON", () => {
+    it("aceita ~273 KB (assinatura de 200 KB) e recusa acima de 300 KB (413)", async () => {
+      const http = await start();
+
+      await http
+        .post("/echo")
+        .send({ text: "a".repeat(273 * 1024) })
+        .expect(201);
+      await http
+        .post("/echo")
+        .send({ text: "a".repeat(310 * 1024) })
+        .expect(413);
     });
   });
 
