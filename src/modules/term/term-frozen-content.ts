@@ -51,3 +51,18 @@ export function frozenFields(
     };
   });
 }
+
+/**
+ * Itens marcados pelo cliente ao assinar; `null` enquanto ele não assinou.
+ * Compartilhado pelo detalhe do painel e pelos apps.
+ */
+export function clientCheckedOf(
+  signatures: { role: string; checkedItems: unknown }[],
+): string[] | null {
+  const clientSignature = signatures.find(
+    (signature) => signature.role === "CLIENT",
+  );
+  return clientSignature
+    ? ((clientSignature.checkedItems as string[] | null) ?? [])
+    : null;
+}

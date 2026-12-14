@@ -20,7 +20,11 @@ import { AuditService } from "../audit/audit.service";
 import { FindTermsQueryDto } from "./dto/find-terms-query.dto";
 import { SignInPersonDto, VerifyIdentityDto } from "./dto/sign-in-person.dto";
 import type { TermDoc } from "./term-content-rules";
-import { frozenFields, readFrozenContent } from "./term-frozen-content";
+import {
+  clientCheckedOf,
+  frozenFields,
+  readFrozenContent,
+} from "./term-frozen-content";
 import { TermPdfService } from "./term-pdf.service";
 import { actorFromUser, TermSignService } from "./term-sign.service";
 import { canCancel, canRevoke } from "./term-status";
@@ -206,9 +210,6 @@ export class TermDocumentService {
       where: { id: currentUser.id },
       select: { peopleId: true },
     });
-    const clientSignature = document.signatures.find(
-      (signature) => signature.role === "CLIENT",
-    );
     const professionalSigned = document.signatures.some(
       (signature) => signature.role === "PROFESSIONAL",
     );
@@ -228,9 +229,7 @@ export class TermDocumentService {
       body: content.body,
       checkItems: content.checkItems,
       fields: frozenFields(content),
-      clientChecked: clientSignature
-        ? ((clientSignature.checkedItems as string[] | null) ?? [])
-        : null,
+      clientChecked: clientCheckedOf(document.signatures),
       signatures: document.signatures.map((signature) => ({
         role: signature.role,
         method: signature.method,

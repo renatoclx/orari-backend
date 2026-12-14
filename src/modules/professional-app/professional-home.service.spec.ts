@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AuthenticatedUser } from "../../common/interfaces/authenticated-user.interface";
 import type { PrismaService } from "../../prisma/prisma.service";
+import type { CompanyAccessService } from "../company-access/company-access.service";
 import type { CompanyService } from "../company/company.service";
 import { ProfessionalHomeService } from "./professional-home.service";
 import { ProfessionalLinkService } from "./professional-link.service";
@@ -16,7 +17,9 @@ describe("ProfessionalHomeService", () => {
       }),
     },
     appointment: { findMany: vi.fn().mockResolvedValue([]) },
+    termDocument: { count: vi.fn().mockResolvedValue(2) },
   };
+  const accessMock = { can: vi.fn().mockResolvedValue(true) };
   const companyMock = {
     getTimeZone: vi.fn().mockResolvedValue("America/Sao_Paulo"),
   };
@@ -24,6 +27,7 @@ describe("ProfessionalHomeService", () => {
     prismaMock as unknown as PrismaService,
     companyMock as unknown as CompanyService,
     new ProfessionalLinkService(prismaMock as unknown as PrismaService),
+    accessMock as unknown as CompanyAccessService,
   );
 
   it("consulta só os agendamentos do profissional do vínculo, sem pagamento", async () => {
@@ -45,5 +49,29 @@ describe("ProfessionalHomeService", () => {
     expect(calls[1][0].where).toMatchObject({
       status: { in: ["SCHEDULED", "CONFIRMED"] },
     });
+  });
+
+  it("conta os termos pendentes só do profissional do vínculo", async () => {
+    const result = await service.find(user, NOW);
+
+    expect(result.pendingTerms).toBe(2);
+    expect(accessMock.can).toHaveBeenCalledWith("company-1", "terms", "view");
+    expect(prismaMock.termDocument.count).toHaveBeenCalledWith({
+      where: {
+        companyId: "company-1",
+        professionalId: "pro-1",
+        status: { in: ["AWAITING_BOTH", "AWAITING_PROFESSIONAL"] },
+      },
+    });
+  });
+
+  it("devolve 0 sem consultar termos quando a empresa não tem a funcionalidade", async () => {
+    prismaMock.termDocument.count.mockClear();
+    accessMock.can.mockResolvedValueOnce(false);
+
+    const result = await service.find(user, NOW);
+
+    expect(result.pendingTerms).toBe(0);
+    expect(prismaMock.termDocument.count).not.toHaveBeenCalled();
   });
 });

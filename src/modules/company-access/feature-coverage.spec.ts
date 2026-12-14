@@ -34,6 +34,7 @@ import { AgendaBlockController } from "../agenda-block/agenda-block.controller";
 import { OnboardingController } from "../onboarding/onboarding.controller";
 import { ProfessionalAppController } from "../professional-app/professional-app.controller";
 import { ProfessionalCommissionController } from "../professional-app/professional-commission.controller";
+import { ProfessionalTermsController } from "../professional-app/professional-terms.controller";
 import { AuthController } from "../auth/auth.controller";
 import { BusinessHourController } from "../business-hour/business-hour.controller";
 import { CityController } from "../city/city.controller";
@@ -128,6 +129,7 @@ const CONTROLLERS: Controller[] = [
   AgendaBlockController,
   ProfessionalAppController,
   ProfessionalCommissionController,
+  ProfessionalTermsController,
   AuthController,
   BusinessHourController,
   CityController,
@@ -251,6 +253,11 @@ describe("cobertura do perfil só de app (PROFESSIONAL)", () => {
       "ProfessionalCommissionController.findClosings",
       "ProfessionalCommissionController.findCommissions",
       "ProfessionalCommissionController.findSummary",
+      "ProfessionalTermsController.findAll",
+      "ProfessionalTermsController.findOne",
+      "ProfessionalTermsController.getMySignature",
+      "ProfessionalTermsController.saveMySignature",
+      "ProfessionalTermsController.sign",
     ]);
   });
 });
