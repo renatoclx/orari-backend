@@ -155,6 +155,19 @@ describe("TermClientAppService", () => {
       );
     });
 
+    it.each([
+      ["AWAITING_BOTH", true],
+      ["AWAITING_CLIENT", true],
+      ["AWAITING_PROFESSIONAL", false],
+      ["SIGNED", false],
+      ["REVOKED", false],
+      ["CANCELLED", false],
+    ])("canSign do cliente em %s: %s", async (status, expected) => {
+      appMock.findOneFull.mockResolvedValue(detail(status));
+
+      expect((await service.findOne(ACCOUNT, "t1")).canSign).toBe(expected);
+    });
+
     it("revogado devolve revokedAt e canRevoke falso", async () => {
       const at = new Date("2026-12-12T10:00:00Z");
       appMock.findOneFull.mockResolvedValue(detail("REVOKED", at));

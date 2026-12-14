@@ -70,13 +70,19 @@ export class TermClientAppService {
 
   async findOne(accountId: string, id: string): Promise<ClientTermDetail> {
     const owner = await this.ownerOf(accountId);
-    // Sem profissional olhando: canSign sai sempre falso aqui.
     const { revokedAt, ...detail } = await this.appService.findOneFull(
       id,
       owner,
       null,
     );
-    return { ...detail, canRevoke: canRevoke(detail.status), revokedAt };
+    // Sem profissional olhando o canSign do serviço vem falso; para o cliente
+    // vale enquanto a assinatura dele ainda falta.
+    return {
+      ...detail,
+      canSign: TO_SIGN.includes(detail.status),
+      canRevoke: canRevoke(detail.status),
+      revokedAt,
+    };
   }
 
   async verifyIdentity(

@@ -4,6 +4,7 @@ import {
   NotificationCategory,
   TermSignerRole,
   TermStatus,
+  UserType,
 } from "../../../generated/prisma/enums";
 import { JobRunner } from "../../common/jobs/job-runner";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -98,24 +99,37 @@ export class TermNotifyService implements OnModuleInit {
         companyId,
         deletedAt: null,
       },
-      select: { id: true },
+      select: { id: true, type: true },
     });
     if (users.length === 0) return;
 
     const { client } = readFrozenContent(this.cryptoService, document.content);
-    await this.dispatcher.notify({
-      companyId,
-      userIds: users.map((user) => user.id),
-      category: NotificationCategory.TERM,
-      title: "Termo para assinar",
-      body: `"${document.title}" de ${client.name}.`,
-      url: `/app/termos/${document.id}`,
-      dedupeKey: `term:${document.id}`,
-      // A tela bloqueada é pública: o push não leva o nome do cliente.
-      push: {
+    // O ADMIN abre o painel; o profissional, o app (mesma regra dos avisos de agenda).
+    const groups = [
+      { type: "admin", url: `/termos/${document.id}` },
+      { type: "other", url: `/app/termos/${document.id}` },
+    ];
+    for (const group of groups) {
+      const ids = users
+        .filter(
+          (user) => (user.type === UserType.ADMIN) === (group.type === "admin"),
+        )
+        .map((user) => user.id);
+      if (ids.length === 0) continue;
+      await this.dispatcher.notify({
+        companyId,
+        userIds: ids,
+        category: NotificationCategory.TERM,
         title: "Termo para assinar",
-        body: "Você tem um termo para assinar.",
-      },
-    });
+        body: `"${document.title}" de ${client.name}.`,
+        url: group.url,
+        dedupeKey: `term:${document.id}`,
+        // A tela bloqueada é pública: o push não leva o nome do cliente.
+        push: {
+          title: "Termo para assinar",
+          body: "Você tem um termo para assinar.",
+        },
+      });
+    }
   }
 }

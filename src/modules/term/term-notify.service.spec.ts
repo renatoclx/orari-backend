@@ -48,7 +48,9 @@ describe("TermNotifyService", () => {
   beforeEach(async () => {
     vi.resetAllMocks();
     prismaMock.termDocument.findFirst.mockResolvedValue(document());
-    prismaMock.user.findMany.mockResolvedValue([{ id: "user-1" }]);
+    prismaMock.user.findMany.mockResolvedValue([
+      { id: "user-1", type: "PROFESSIONAL" },
+    ]);
     prismaMock.clientMessage.findFirst.mockResolvedValue(null);
     const module = await Test.createTestingModule({
       providers: [
@@ -83,7 +85,7 @@ describe("TermNotifyService", () => {
     });
     expect(prismaMock.user.findMany).toHaveBeenCalledWith({
       where: { peopleId: "prof-1", companyId: "company-1", deletedAt: null },
-      select: { id: true },
+      select: { id: true, type: true },
     });
     expect(dispatcher.notify).toHaveBeenCalledWith({
       companyId: "company-1",
@@ -98,6 +100,24 @@ describe("TermNotifyService", () => {
         body: "Você tem um termo para assinar.",
       },
     });
+  });
+
+  it("ADMIN vinculado ao profissional abre o painel; profissional abre o app", async () => {
+    prismaMock.user.findMany.mockResolvedValue([
+      { id: "admin-1", type: "ADMIN" },
+      { id: "user-1", type: "PROFESSIONAL" },
+    ]);
+    await service.notify("doc-1");
+
+    expect(dispatcher.notify).toHaveBeenCalledWith(
+      expect.objectContaining({ userIds: ["admin-1"], url: "/termos/doc-1" }),
+    );
+    expect(dispatcher.notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userIds: ["user-1"],
+        url: "/app/termos/doc-1",
+      }),
+    );
   });
 
   it("usa a razão social quando não há nome fantasia", async () => {
