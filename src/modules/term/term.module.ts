@@ -5,6 +5,7 @@ import { PeopleModule } from "../people/people.module";
 import { MySignatureController } from "./my-signature.controller";
 import { MySignatureService } from "./my-signature.service";
 import { TermController } from "./term.controller";
+import { TermDocumentService } from "./term-document.service";
 import { TermSendService } from "./term-send.service";
 import { TermSignService } from "./term-sign.service";
 import { TermTemplateController } from "./term-template.controller";
@@ -13,12 +14,13 @@ import { TermTemplateService } from "./term-template.service";
 @Module({
   imports: [AnamnesisModule, CompanyAccessModule, PeopleModule],
   // MySignatureController antes de TermController: a rota fixa /terms/my-signature
-  // precisa vencer a futura GET /terms/:id.
+  // precisa vencer a GET /terms/:id.
   controllers: [TermTemplateController, MySignatureController, TermController],
   providers: [
     TermTemplateService,
     TermSendService,
     TermSignService,
+    TermDocumentService,
     MySignatureService,
   ],
   exports: [TermSignService],

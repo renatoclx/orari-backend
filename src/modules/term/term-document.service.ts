@@ -1,0 +1,346 @@
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
+import type { Prisma } from "../../../generated/prisma/client";
+import {
+  AuditAction,
+  TermSignMethod,
+  TermSignerRole,
+  TermStatus,
+} from "../../../generated/prisma/enums";
+import type { AuthenticatedUser } from "../../common/interfaces/authenticated-user.interface";
+import type { PaginatedResult } from "../../common/interfaces/paginated-result.interface";
+import { PrismaService } from "../../prisma/prisma.service";
+import { AnamnesisCryptoService } from "../anamnesis/anamnesis-crypto.service";
+import { AuditService } from "../audit/audit.service";
+import { FindTermsQueryDto } from "./dto/find-terms-query.dto";
+import { SignInPersonDto } from "./dto/sign-in-person.dto";
+import type { TermDoc } from "./term-content-rules";
+import { readFrozenContent } from "./term-frozen-content";
+import { TermSignService } from "./term-sign.service";
+import { canCancel, canRevoke } from "./term-status";
+
+const NOT_FOUND = "Termo não encontrado";
+
+export type TermListItem = {
+  id: string;
+  batchId: string;
+  title: string;
+  status: TermStatus;
+  client: { id: string; name: string };
+  professional: { id: string; name: string };
+  sentAt: Date;
+  signedAt: { professional: Date | null; client: Date | null };
+  pdfReady: boolean;
+};
+
+export type TermDetail = TermListItem & {
+  subtitle: string | null;
+  body: TermDoc;
+  checkItems: { key: string; label: string }[];
+  fieldValues: Record<string, string>;
+  clientChecked: string[] | null;
+  signatures: {
+    role: TermSignerRole;
+    method: TermSignMethod;
+    signedAt: Date;
+    panelUserName: string | null;
+  }[];
+  cancelReason: string | null;
+  revokeReason: string | null;
+  cancelledAt: Date | null;
+  revokedAt: Date | null;
+  canSignAsProfessional: boolean;
+};
+
+// Colunas da listagem: o conteúdo cifrado fica de fora (só o detalhe abre).
+const listSelect = {
+  id: true,
+  batchId: true,
+  title: true,
+  status: true,
+  sentAt: true,
+  pdfGeneratedAt: true,
+  client: { select: { id: true, name: true } },
+  professional: { select: { id: true, name: true } },
+  signatures: { select: { role: true, signedAt: true } },
+} satisfies Prisma.TermDocumentSelect;
+
+const detailSelect = {
+  ...listSelect,
+  subtitle: true,
+  clientId: true,
+  professionalId: true,
+  content: true,
+  cancelReason: true,
+  revokeReason: true,
+  cancelledAt: true,
+  revokedAt: true,
+  signatures: {
+    select: {
+      role: true,
+      method: true,
+      signedAt: true,
+      panelUserId: true,
+      checkedItems: true,
+    },
+    orderBy: { signedAt: "asc" },
+  },
+} satisfies Prisma.TermDocumentSelect;
+
+type ListRow = Prisma.TermDocumentGetPayload<{ select: typeof listSelect }>;
+
+// O que muda no termo ao cancelar ou revogar, e a recusa fora de hora.
+const CLOSINGS = {
+  cancel: {
+    allowed: canCancel,
+    refusal: "Este termo não pode mais ser cancelado",
+    action: AuditAction.TERM_CANCELLED,
+    data: (reason: string, userId: string, at: Date) => ({
+      status: TermStatus.CANCELLED,
+      cancelReason: reason,
+      cancelledAt: at,
+      cancelledById: userId,
+    }),
+  },
+  revoke: {
+    allowed: canRevoke,
+    refusal: "Só um termo assinado pode ser revogado",
+    action: AuditAction.TERM_REVOKED,
+    data: (reason: string, userId: string, at: Date) => ({
+      status: TermStatus.REVOKED,
+      revokeReason: reason,
+      revokedAt: at,
+      revokedById: userId,
+    }),
+  },
+} as const;
+
+/**
+ * Termos enviados no painel: listagem, detalhe, as duas assinaturas, o
+ * cancelamento e a revogação. Toda consulta é da empresa do usuário logado.
+ */
+@Injectable()
+export class TermDocumentService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cryptoService: AnamnesisCryptoService,
+    private readonly auditService: AuditService,
+    private readonly signService: TermSignService,
+  ) {}
+
+  async findAll(
+    { page, limit, clientId, status, from, to }: FindTermsQueryDto,
+    currentUser: AuthenticatedUser,
+  ): Promise<PaginatedResult<TermListItem>> {
+    const where: Prisma.TermDocumentWhereInput = {
+      companyId: currentUser.companyId,
+      ...(clientId && { clientId }),
+      ...(status && { status }),
+      ...((from || to) && { sentAt: { gte: from, lte: to } }),
+    };
+
+    const [rows, total] = await this.prisma.$transaction([
+      this.prisma.termDocument.findMany({
+        where,
+        select: listSelect,
+        // id desempata os termos do mesmo envio (mesmo instante).
+        orderBy: [{ sentAt: "desc" }, { id: "asc" }],
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.prisma.termDocument.count({ where }),
+    ]);
+
+    return {
+      items: rows.map((row) => this.toListItem(row)),
+      total,
+      page,
+      limit,
+    };
+  }
+
+  async findOne(
+    id: string,
+    currentUser: AuthenticatedUser,
+  ): Promise<TermDetail> {
+    const document = await this.prisma.termDocument.findFirst({
+      where: { id, companyId: currentUser.companyId },
+      select: detailSelect,
+    });
+    if (!document) throw new NotFoundException(NOT_FOUND);
+
+    const content = readFrozenContent(this.cryptoService, document.content);
+
+    // Nome de quem estava logado no painel em cada assinatura.
+    const panelUserIds = [
+      ...new Set(
+        document.signatures
+          .map((signature) => signature.panelUserId)
+          .filter((userId): userId is string => !!userId),
+      ),
+    ];
+    const panelUsers = panelUserIds.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: panelUserIds }, companyId: currentUser.companyId },
+          select: { id: true, name: true },
+        })
+      : [];
+    const nameOf = new Map(panelUsers.map((user) => [user.id, user.name]));
+
+    const account = await this.prisma.user.findUnique({
+      where: { id: currentUser.id },
+      select: { peopleId: true },
+    });
+    const clientSignature = document.signatures.find(
+      (signature) => signature.role === "CLIENT",
+    );
+    const professionalSigned = document.signatures.some(
+      (signature) => signature.role === "PROFESSIONAL",
+    );
+
+    const item = this.toListItem(document);
+    return {
+      ...item,
+      // Nomes do envio: o documento não muda se o cadastro mudar depois.
+      client: { id: document.clientId, name: content.client.name },
+      professional: {
+        id: document.professionalId,
+        name: content.professional.name,
+      },
+      subtitle: document.subtitle,
+      body: content.body,
+      checkItems: content.checkItems,
+      fieldValues: content.fieldValues,
+      clientChecked: clientSignature
+        ? ((clientSignature.checkedItems as string[] | null) ?? [])
+        : null,
+      signatures: document.signatures.map((signature) => ({
+        role: signature.role,
+        method: signature.method,
+        signedAt: signature.signedAt,
+        panelUserName: signature.panelUserId
+          ? (nameOf.get(signature.panelUserId) ?? null)
+          : null,
+      })),
+      cancelReason: document.cancelReason,
+      revokeReason: document.revokeReason,
+      cancelledAt: document.cancelledAt,
+      revokedAt: document.revokedAt,
+      // Mesma regra do serviço de assinatura: só o profissional do termo, enquanto falta a dele.
+      canSignAsProfessional:
+        !!account?.peopleId &&
+        account.peopleId === document.professionalId &&
+        !professionalSigned &&
+        (document.status === "AWAITING_BOTH" ||
+          document.status === "AWAITING_PROFESSIONAL"),
+    };
+  }
+
+  async signAsProfessional(
+    id: string,
+    currentUser: AuthenticatedUser,
+    ip?: string,
+    userAgent?: string,
+  ): Promise<TermDetail> {
+    await this.prisma.$transaction((tx) =>
+      this.signService.signAsProfessional(tx, id, currentUser, ip, userAgent),
+    );
+    return this.findOne(id, currentUser);
+  }
+
+  async signInPerson(
+    id: string,
+    dto: SignInPersonDto,
+    currentUser: AuthenticatedUser,
+    ip?: string,
+    userAgent?: string,
+  ): Promise<TermDetail> {
+    await this.signService.signInPerson(id, dto, currentUser, ip, userAgent);
+    return this.findOne(id, currentUser);
+  }
+
+  cancel(
+    id: string,
+    reason: string,
+    currentUser: AuthenticatedUser,
+    ip?: string,
+  ): Promise<TermDetail> {
+    return this.close("cancel", id, reason, currentUser, ip);
+  }
+
+  revoke(
+    id: string,
+    reason: string,
+    currentUser: AuthenticatedUser,
+    ip?: string,
+  ): Promise<TermDetail> {
+    return this.close("revoke", id, reason, currentUser, ip);
+  }
+
+  /**
+   * Cancelar ou revogar: confere a situação lida e só grava se ela ainda for a
+   * mesma (uma assinatura no meio não é atropelada). Fora de hora, 409 sem mudar nada.
+   */
+  private async close(
+    kind: keyof typeof CLOSINGS,
+    id: string,
+    reason: string,
+    currentUser: AuthenticatedUser,
+    ip?: string,
+  ): Promise<TermDetail> {
+    const closing = CLOSINGS[kind];
+    await this.prisma.$transaction(async (tx) => {
+      const document = await tx.termDocument.findFirst({
+        where: { id, companyId: currentUser.companyId },
+        select: { id: true, status: true, clientId: true },
+      });
+      if (!document) throw new NotFoundException(NOT_FOUND);
+      if (!closing.allowed(document.status)) {
+        throw new ConflictException(closing.refusal);
+      }
+
+      const { count } = await tx.termDocument.updateMany({
+        where: { id: document.id, status: document.status },
+        data: closing.data(reason, currentUser.id, new Date()),
+      });
+      if (count === 0) throw new ConflictException(closing.refusal);
+
+      await this.auditService.record(
+        {
+          companyId: currentUser.companyId,
+          userId: currentUser.id,
+          action: closing.action,
+          entityType: "TERM",
+          entityId: document.id,
+          clientId: document.clientId,
+          ip,
+        },
+        tx,
+      );
+    });
+    return this.findOne(id, currentUser);
+  }
+
+  private toListItem(row: ListRow): TermListItem {
+    const signedAt = (role: TermSignerRole) =>
+      row.signatures.find((signature) => signature.role === role)?.signedAt ??
+      null;
+    return {
+      id: row.id,
+      batchId: row.batchId,
+      title: row.title,
+      status: row.status,
+      client: row.client,
+      professional: row.professional,
+      sentAt: row.sentAt,
+      signedAt: {
+        professional: signedAt("PROFESSIONAL"),
+        client: signedAt("CLIENT"),
+      },
+      pdfReady: row.pdfGeneratedAt !== null,
+    };
+  }
+}

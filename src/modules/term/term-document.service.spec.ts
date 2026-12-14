@@ -1,0 +1,447 @@
+import { ConflictException, ForbiddenException } from "@nestjs/common";
+import { NotFoundException } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { Test } from "@nestjs/testing";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  adminUser,
+  COMPANY_ID,
+} from "../../../test/fixtures/authenticated-users";
+import { PrismaService } from "../../prisma/prisma.service";
+import { AnamnesisCryptoService } from "../anamnesis/anamnesis-crypto.service";
+import { AuditService } from "../audit/audit.service";
+import { TermDocumentService } from "./term-document.service";
+import { TermSignService } from "./term-sign.service";
+
+const crypto = new AnamnesisCryptoService({
+  getOrThrow: () => "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+} as unknown as ConfigService);
+
+const SENT = new Date("2026-12-10T13:00:00Z");
+const PRO_SIGNED = new Date("2026-12-10T13:05:00Z");
+const CLIENT_SIGNED = new Date("2026-12-11T09:00:00Z");
+
+const frozen = {
+  body: { type: "doc", content: [{ type: "paragraph" }] },
+  checkItems: [{ key: "imagem", label: "Autorizo o uso das minhas imagens" }],
+  fieldValues: { "TEXT:produto": "Toxina" },
+  client: {
+    name: "Maria Souza (no envio)",
+    document: "12345678901",
+    birthDate: "1990-05-17",
+  },
+  professional: { name: "Dra. Ana (no envio)", registration: "Coren 1" },
+};
+
+// Linha como o Prisma devolve: nomes atuais do cadastro nas relações.
+const row = (over: Record<string, unknown> = {}) => ({
+  id: "doc-1",
+  batchId: "batch-1",
+  title: "Termo de consentimento",
+  subtitle: "Toxina botulínica",
+  status: "AWAITING_BOTH",
+  clientId: "client-1",
+  professionalId: "prof-1",
+  sentAt: SENT,
+  pdfGeneratedAt: null,
+  content: crypto.encrypt(JSON.stringify(frozen)),
+  cancelReason: null,
+  revokeReason: null,
+  cancelledAt: null,
+  revokedAt: null,
+  client: { id: "client-1", name: "Maria Souza Lima" },
+  professional: { id: "prof-1", name: "Ana Paula" },
+  signatures: [] as unknown[],
+  ...over,
+});
+const proSignature = {
+  role: "PROFESSIONAL",
+  method: "PANEL",
+  signedAt: PRO_SIGNED,
+  panelUserId: "admin-1",
+  checkedItems: null,
+};
+const clientSignature = {
+  role: "CLIENT",
+  method: "IN_PERSON",
+  signedAt: CLIENT_SIGNED,
+  panelUserId: "secretaria-1",
+  checkedItems: ["imagem"],
+};
+
+describe("TermDocumentService", () => {
+  let service: TermDocumentService;
+  const prismaMock = {
+    $transaction: vi.fn(),
+    termDocument: {
+      findMany: vi.fn(),
+      count: vi.fn(),
+      findFirst: vi.fn(),
+      updateMany: vi.fn(),
+    },
+    user: { findUnique: vi.fn(), findMany: vi.fn() },
+  };
+  const auditMock = { record: vi.fn() };
+  const signMock = { signAsProfessional: vi.fn(), signInPerson: vi.fn() };
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    // Transação interativa (função) ou em lote (lista de consultas).
+    prismaMock.$transaction.mockImplementation((arg: unknown) =>
+      typeof arg === "function"
+        ? (arg as (tx: unknown) => unknown)(prismaMock)
+        : Promise.all(arg as unknown[]),
+    );
+    prismaMock.termDocument.findFirst.mockResolvedValue(row());
+    prismaMock.termDocument.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.user.findUnique.mockResolvedValue({ peopleId: "prof-1" });
+    prismaMock.user.findMany.mockResolvedValue([
+      { id: "admin-1", name: "Ana Paula" },
+      { id: "secretaria-1", name: "Júlia Recepção" },
+    ]);
+    const module = await Test.createTestingModule({
+      providers: [
+        TermDocumentService,
+        { provide: PrismaService, useValue: prismaMock },
+        { provide: AnamnesisCryptoService, useValue: crypto },
+        { provide: AuditService, useValue: auditMock },
+        { provide: TermSignService, useValue: signMock },
+      ],
+    }).compile();
+    service = module.get(TermDocumentService);
+  });
+
+  describe("findAll", () => {
+    it("filtra pela empresa e pelos filtros, ordena pelo envio e monta os itens", async () => {
+      prismaMock.termDocument.findMany.mockResolvedValue([
+        row({
+          status: "SIGNED",
+          pdfGeneratedAt: new Date(),
+          signatures: [
+            { role: "PROFESSIONAL", signedAt: PRO_SIGNED },
+            { role: "CLIENT", signedAt: CLIENT_SIGNED },
+          ],
+        }),
+        row({ id: "doc-2", signatures: [] }),
+      ]);
+      prismaMock.termDocument.count.mockResolvedValue(12);
+      const from = new Date("2026-12-01T03:00:00Z");
+      const to = new Date("2026-12-31T02:59:59Z");
+
+      const result = await service.findAll(
+        {
+          page: 2,
+          limit: 10,
+          clientId: "client-1",
+          status: "SIGNED",
+          from,
+          to,
+        },
+        adminUser,
+      );
+
+      const where = {
+        companyId: COMPANY_ID,
+        clientId: "client-1",
+        status: "SIGNED",
+        sentAt: { gte: from, lte: to },
+      };
+      expect(prismaMock.termDocument.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where,
+          orderBy: [{ sentAt: "desc" }, { id: "asc" }],
+          skip: 10,
+          take: 10,
+        }),
+      );
+      expect(prismaMock.termDocument.count).toHaveBeenCalledWith({ where });
+      expect(result).toEqual({
+        items: [
+          {
+            id: "doc-1",
+            batchId: "batch-1",
+            title: "Termo de consentimento",
+            status: "SIGNED",
+            client: { id: "client-1", name: "Maria Souza Lima" },
+            professional: { id: "prof-1", name: "Ana Paula" },
+            sentAt: SENT,
+            signedAt: { professional: PRO_SIGNED, client: CLIENT_SIGNED },
+            pdfReady: true,
+          },
+          expect.objectContaining({
+            id: "doc-2",
+            signedAt: { professional: null, client: null },
+            pdfReady: false,
+          }),
+        ],
+        total: 12,
+        page: 2,
+        limit: 10,
+      });
+      // A listagem não abre o conteúdo cifrado.
+      expect(result.items[0]).not.toHaveProperty("body");
+    });
+
+    it("sem filtros: só a empresa", async () => {
+      prismaMock.termDocument.findMany.mockResolvedValue([]);
+      prismaMock.termDocument.count.mockResolvedValue(0);
+      await service.findAll({ page: 1, limit: 10 }, adminUser);
+      expect(prismaMock.termDocument.count).toHaveBeenCalledWith({
+        where: { companyId: COMPANY_ID },
+      });
+    });
+  });
+
+  describe("findOne", () => {
+    it("monta o detalhe com o conteúdo congelado, as assinaturas e quem estava no painel", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue(
+        row({
+          status: "AWAITING_PROFESSIONAL",
+          signatures: [clientSignature],
+        }),
+      );
+
+      const detail = await service.findOne("doc-1", adminUser);
+
+      expect(prismaMock.termDocument.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: "doc-1", companyId: COMPANY_ID },
+        }),
+      );
+      expect(prismaMock.user.findMany).toHaveBeenCalledWith({
+        where: { id: { in: ["secretaria-1"] }, companyId: COMPANY_ID },
+        select: { id: true, name: true },
+      });
+      expect(detail).toEqual({
+        id: "doc-1",
+        batchId: "batch-1",
+        title: "Termo de consentimento",
+        subtitle: "Toxina botulínica",
+        status: "AWAITING_PROFESSIONAL",
+        // Nomes do envio (congelados), não os do cadastro atual.
+        client: { id: "client-1", name: "Maria Souza (no envio)" },
+        professional: { id: "prof-1", name: "Dra. Ana (no envio)" },
+        sentAt: SENT,
+        signedAt: { professional: null, client: CLIENT_SIGNED },
+        pdfReady: false,
+        body: frozen.body,
+        checkItems: frozen.checkItems,
+        fieldValues: frozen.fieldValues,
+        clientChecked: ["imagem"],
+        signatures: [
+          {
+            role: "CLIENT",
+            method: "IN_PERSON",
+            signedAt: CLIENT_SIGNED,
+            panelUserName: "Júlia Recepção",
+          },
+        ],
+        cancelReason: null,
+        revokeReason: null,
+        cancelledAt: null,
+        revokedAt: null,
+        canSignAsProfessional: true,
+      });
+    });
+
+    it("cliente ainda não assinou: clientChecked null", async () => {
+      const detail = await service.findOne("doc-1", adminUser);
+      expect(detail.clientChecked).toBeNull();
+      expect(detail.signatures).toEqual([]);
+    });
+
+    it("canSignAsProfessional: só o profissional do termo, enquanto falta a assinatura dele", async () => {
+      // Secretária (não vinculada ao profissional do termo).
+      prismaMock.user.findUnique.mockResolvedValue({ peopleId: "outra" });
+      expect(
+        (await service.findOne("doc-1", adminUser)).canSignAsProfessional,
+      ).toBe(false);
+      prismaMock.user.findUnique.mockResolvedValue({ peopleId: null });
+      expect(
+        (await service.findOne("doc-1", adminUser)).canSignAsProfessional,
+      ).toBe(false);
+
+      // O profissional já assinou.
+      prismaMock.user.findUnique.mockResolvedValue({ peopleId: "prof-1" });
+      prismaMock.termDocument.findFirst.mockResolvedValue(
+        row({ status: "AWAITING_CLIENT", signatures: [proSignature] }),
+      );
+      expect(
+        (await service.findOne("doc-1", adminUser)).canSignAsProfessional,
+      ).toBe(false);
+
+      // Cancelado antes de ele assinar.
+      prismaMock.termDocument.findFirst.mockResolvedValue(
+        row({ status: "CANCELLED" }),
+      );
+      expect(
+        (await service.findOne("doc-1", adminUser)).canSignAsProfessional,
+      ).toBe(false);
+    });
+
+    it("termo de outra empresa: 404", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue(null);
+      await expect(service.findOne("doc-1", adminUser)).rejects.toThrow(
+        new NotFoundException("Termo não encontrado"),
+      );
+    });
+  });
+
+  describe("assinaturas", () => {
+    it("profissional: assina na transação e devolve o detalhe", async () => {
+      const detail = await service.signAsProfessional(
+        "doc-1",
+        adminUser,
+        "10.0.0.1",
+        "Mozilla",
+      );
+      expect(signMock.signAsProfessional).toHaveBeenCalledWith(
+        prismaMock,
+        "doc-1",
+        adminUser,
+        "10.0.0.1",
+        "Mozilla",
+      );
+      expect(detail.id).toBe("doc-1");
+    });
+
+    it("secretária tentando assinar pelo profissional: o 403 chega a quem chamou", async () => {
+      signMock.signAsProfessional.mockRejectedValue(
+        new ForbiddenException(
+          "Só o profissional responsável assina este termo",
+        ),
+      );
+      await expect(
+        service.signAsProfessional("doc-1", adminUser),
+      ).rejects.toThrow("Só o profissional responsável assina este termo");
+    });
+
+    it("presencial: repassa os dados e devolve o detalhe", async () => {
+      const dto = {
+        document: "12345678901",
+        birthDate: "1990-05-17",
+        image: "data:image/png;base64,AAAA",
+        checkedItems: [],
+      };
+      const detail = await service.signInPerson(
+        "doc-1",
+        dto,
+        adminUser,
+        "10.0.0.2",
+        "Tablet",
+      );
+      expect(signMock.signInPerson).toHaveBeenCalledWith(
+        "doc-1",
+        dto,
+        adminUser,
+        "10.0.0.2",
+        "Tablet",
+      );
+      expect(detail.id).toBe("doc-1");
+    });
+  });
+
+  describe("cancel", () => {
+    it("termo aguardando assinatura: cancela com motivo, quem e quando, e audita", async () => {
+      const detail = await service.cancel(
+        "doc-1",
+        "Enviado por engano",
+        adminUser,
+        "10.0.0.1",
+      );
+
+      expect(prismaMock.termDocument.updateMany).toHaveBeenCalledWith({
+        where: { id: "doc-1", status: "AWAITING_BOTH" },
+        data: {
+          status: "CANCELLED",
+          cancelReason: "Enviado por engano",
+          cancelledAt: expect.any(Date) as unknown,
+          cancelledById: adminUser.id,
+        },
+      });
+      expect(auditMock.record).toHaveBeenCalledWith(
+        {
+          companyId: COMPANY_ID,
+          userId: adminUser.id,
+          action: "TERM_CANCELLED",
+          entityType: "TERM",
+          entityId: "doc-1",
+          clientId: "client-1",
+          ip: "10.0.0.1",
+        },
+        prismaMock,
+      );
+      expect(detail.id).toBe("doc-1");
+    });
+
+    it.each(["SIGNED", "CANCELLED", "REVOKED"])(
+      "termo %s: 409 sem mudar nada",
+      async (status) => {
+        prismaMock.termDocument.findFirst.mockResolvedValue(row({ status }));
+        await expect(
+          service.cancel("doc-1", "Motivo", adminUser),
+        ).rejects.toThrow(
+          new ConflictException("Este termo não pode mais ser cancelado"),
+        );
+        expect(prismaMock.termDocument.updateMany).not.toHaveBeenCalled();
+        expect(auditMock.record).not.toHaveBeenCalled();
+      },
+    );
+
+    it("assinado entre a leitura e a gravação: 409 sem auditar", async () => {
+      prismaMock.termDocument.updateMany.mockResolvedValue({ count: 0 });
+      await expect(
+        service.cancel("doc-1", "Motivo", adminUser),
+      ).rejects.toThrow("Este termo não pode mais ser cancelado");
+      expect(auditMock.record).not.toHaveBeenCalled();
+    });
+
+    it("termo de outra empresa: 404", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue(null);
+      await expect(
+        service.cancel("doc-1", "Motivo", adminUser),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe("revoke", () => {
+    it("termo assinado: registra a revogação e audita", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue(
+        row({ status: "SIGNED" }),
+      );
+      await service.revoke("doc-1", "Pedido da cliente", adminUser, "10.0.0.1");
+
+      expect(prismaMock.termDocument.updateMany).toHaveBeenCalledWith({
+        where: { id: "doc-1", status: "SIGNED" },
+        data: {
+          status: "REVOKED",
+          revokeReason: "Pedido da cliente",
+          revokedAt: expect.any(Date) as unknown,
+          revokedById: adminUser.id,
+        },
+      });
+      expect(auditMock.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "TERM_REVOKED",
+          entityId: "doc-1",
+          clientId: "client-1",
+        }),
+        prismaMock,
+      );
+    });
+
+    it.each(["AWAITING_BOTH", "AWAITING_CLIENT", "CANCELLED", "REVOKED"])(
+      "termo %s: 409 sem mudar nada",
+      async (status) => {
+        prismaMock.termDocument.findFirst.mockResolvedValue(row({ status }));
+        await expect(
+          service.revoke("doc-1", "Motivo", adminUser),
+        ).rejects.toThrow(
+          new ConflictException("Só um termo assinado pode ser revogado"),
+        );
+        expect(prismaMock.termDocument.updateMany).not.toHaveBeenCalled();
+        expect(auditMock.record).not.toHaveBeenCalled();
+      },
+    );
+  });
+});

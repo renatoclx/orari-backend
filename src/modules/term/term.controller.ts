@@ -1,4 +1,15 @@
-import { Body, Controller, Ip, Post, Headers } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  Ip,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+} from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { UserType } from "../../../generated/prisma/enums";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
@@ -8,18 +19,25 @@ import {
 } from "../../common/decorators/feature.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
 import type { AuthenticatedUser } from "../../common/interfaces/authenticated-user.interface";
+import { FindTermsQueryDto } from "./dto/find-terms-query.dto";
 import { PreviewTermsDto } from "./dto/preview-terms.dto";
 import { SendTermsDto } from "./dto/send-terms.dto";
+import { SignInPersonDto } from "./dto/sign-in-person.dto";
+import { TermReasonDto } from "./dto/term-reason.dto";
+import { TermDocumentService } from "./term-document.service";
 import { TermSendService } from "./term-send.service";
 
-// Termos enviados são do ADMIN (painel). Outras rotas entram nas próximas etapas.
+// Termos enviados são do ADMIN (painel).
 @ApiTags("Termos")
 @ApiBearerAuth()
 @Feature("terms")
 @Roles(UserType.ADMIN)
 @Controller("terms")
 export class TermController {
-  constructor(private readonly sendService: TermSendService) {}
+  constructor(
+    private readonly sendService: TermSendService,
+    private readonly documentService: TermDocumentService,
+  ) {}
 
   // Prévia do texto preenchido; POST, mas só lê (por isso a ação é "create" explícita).
   @Post("preview")
@@ -39,5 +57,83 @@ export class TermController {
     @Headers("user-agent") userAgent?: string,
   ) {
     return this.sendService.send(dto, currentUser, ip, userAgent);
+  }
+
+  @Get()
+  findAll(
+    @Query() query: FindTermsQueryDto,
+    @CurrentUser() currentUser: AuthenticatedUser,
+  ) {
+    return this.documentService.findAll(query, currentUser);
+  }
+
+  @Get(":id")
+  findOne(
+    @Param("id", ParseUUIDPipe) id: string,
+    @CurrentUser() currentUser: AuthenticatedUser,
+  ) {
+    return this.documentService.findOne(id, currentUser);
+  }
+
+  // Assinar é "Edita" (o verbo POST diria "Cria").
+  @Post(":id/sign-professional")
+  @HttpCode(200)
+  @FeatureAction("edit")
+  signAsProfessional(
+    @Param("id", ParseUUIDPipe) id: string,
+    @CurrentUser() currentUser: AuthenticatedUser,
+    @Ip() ip: string,
+    @Headers("user-agent") userAgent?: string,
+  ) {
+    return this.documentService.signAsProfessional(
+      id,
+      currentUser,
+      ip,
+      userAgent,
+    );
+  }
+
+  @Post(":id/sign-in-person")
+  @HttpCode(200)
+  @FeatureAction("edit")
+  signInPerson(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: SignInPersonDto,
+    @CurrentUser() currentUser: AuthenticatedUser,
+    @Ip() ip: string,
+    @Headers("user-agent") userAgent?: string,
+  ) {
+    return this.documentService.signInPerson(
+      id,
+      dto,
+      currentUser,
+      ip,
+      userAgent,
+    );
+  }
+
+  // Cancelar e revogar são "Exclui/Inativa".
+  @Post(":id/cancel")
+  @HttpCode(200)
+  @FeatureAction("remove")
+  cancel(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: TermReasonDto,
+    @CurrentUser() currentUser: AuthenticatedUser,
+    @Ip() ip: string,
+  ) {
+    return this.documentService.cancel(id, dto.reason, currentUser, ip);
+  }
+
+  @Post(":id/revoke")
+  @HttpCode(200)
+  @FeatureAction("remove")
+  revoke(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: TermReasonDto,
+    @CurrentUser() currentUser: AuthenticatedUser,
+    @Ip() ip: string,
+  ) {
+    return this.documentService.revoke(id, dto.reason, currentUser, ip);
   }
 }
