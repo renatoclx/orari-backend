@@ -1,13 +1,18 @@
 import { Logger } from "@nestjs/common";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { JobRunner, MAX_ATTEMPTS, RETRY_DELAYS_MS } from "./job-runner";
+import {
+  JobRunner,
+  MAX_ATTEMPTS,
+  RETRY_DELAYS_MS,
+  RUNNING_LEASE_MS,
+} from "./job-runner";
 
 const NOW = new Date("2026-12-10T12:00:00Z");
 
 function setup(rows: unknown[]) {
   const tx = {
     $queryRaw: vi.fn().mockResolvedValue(rows),
-    backgroundJob: { updateMany: vi.fn() },
+    backgroundJob: { updateMany: vi.fn(), update: vi.fn() },
   };
   const prisma = {
     $transaction: vi.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
@@ -21,6 +26,7 @@ const job = (over: Record<string, unknown> = {}) => ({
   type: "x",
   payload: { a: 1 },
   attempts: 0,
+  status: "PENDING",
   ...over,
 });
 
@@ -111,5 +117,72 @@ describe("JobRunner", () => {
 
     await expect(runner.handleCron()).resolves.toBeUndefined();
     expect(logged).toHaveBeenCalled();
+  });
+
+  it("a reserva também pega RUNNING com a reserva vencida", async () => {
+    const { tx, runner } = setup([]);
+    await runner.runDue(NOW);
+    const sql = (tx.$queryRaw.mock.calls[0][0] as string[]).join(" ");
+    expect(sql).toContain("status = 'RUNNING'");
+    expect(sql).toContain('"updatedAt" <');
+    expect(tx.$queryRaw.mock.calls[0]).toContainEqual(
+      new Date(NOW.getTime() - RUNNING_LEASE_MS),
+    );
+  });
+
+  it("retomar conta uma tentativa e executa a tarefa", async () => {
+    const { tx, prisma, runner } = setup([
+      job({ status: "RUNNING", attempts: 1 }),
+    ]);
+    const handle = vi.fn().mockResolvedValue(undefined);
+    runner.register({ type: "x", handle });
+
+    await runner.runDue(NOW);
+
+    expect(tx.backgroundJob.update).toHaveBeenCalledWith({
+      where: { id: "j1" },
+      data: { attempts: 2, status: "RUNNING" },
+    });
+    expect(handle).toHaveBeenCalled();
+    expect(prisma.backgroundJob.update).toHaveBeenCalledWith({
+      where: { id: "j1" },
+      data: { status: "DONE" },
+    });
+  });
+
+  it("retomada na quinta tentativa vira FAILED sem executar", async () => {
+    const { tx, runner } = setup([
+      job({ status: "RUNNING", attempts: MAX_ATTEMPTS - 1 }),
+    ]);
+    const handle = vi.fn();
+    runner.register({ type: "x", handle });
+
+    expect(await runner.runDue(NOW)).toBe(0);
+
+    expect(tx.backgroundJob.update).toHaveBeenCalledWith({
+      where: { id: "j1" },
+      data: {
+        attempts: MAX_ATTEMPTS,
+        status: "FAILED",
+        lastError: "Tempo esgotado",
+      },
+    });
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it("se a atualização da primeira falha, a segunda ainda roda", async () => {
+    vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    const { prisma, runner } = setup([job(), job({ id: "j2" })]);
+    const handle = vi.fn().mockResolvedValue(undefined);
+    runner.register({ type: "x", handle });
+    prisma.backgroundJob.update.mockRejectedValueOnce(new Error("db"));
+
+    await runner.runDue(NOW);
+
+    expect(handle).toHaveBeenCalledTimes(2);
+    expect(prisma.backgroundJob.update).toHaveBeenCalledWith({
+      where: { id: "j2" },
+      data: { status: "DONE" },
+    });
   });
 });

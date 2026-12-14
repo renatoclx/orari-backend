@@ -6,6 +6,9 @@ export const MAX_ATTEMPTS = 5;
 // Espera antes da 2ª, 3ª, 4ª e 5ª tentativa (1, 5, 15 e 60 minutos).
 export const RETRY_DELAYS_MS = [60_000, 300_000, 900_000, 3_600_000];
 const BATCH_SIZE = 10;
+// Tarefa RUNNING há mais que isso é de um processo que caiu (ou perdeu o
+// resultado); ela é retomada em vez de ficar presa para sempre.
+export const RUNNING_LEASE_MS = 10 * 60_000;
 
 export interface JobHandler {
   type: string;
@@ -17,6 +20,7 @@ interface DueJob {
   type: string;
   payload: Record<string, unknown>;
   attempts: number;
+  status: "PENDING" | "RUNNING";
 }
 
 @Injectable()
@@ -42,7 +46,15 @@ export class JobRunner {
 
   async runDue(now: Date = new Date()): Promise<number> {
     const jobs = await this.reserve(now);
-    for (const job of jobs) await this.execute(job, now);
+    for (const job of jobs) {
+      try {
+        await this.execute(job, now);
+      } catch (error) {
+        // Uma tarefa com problema não pode deixar as outras do lote presas
+        // em RUNNING; a dela é retomada quando a reserva vencer.
+        this.logger.error(`Falha ao concluir a tarefa ${job.id}`, error);
+      }
+    }
     return jobs.length;
   }
 
@@ -51,19 +63,46 @@ export class JobRunner {
   // segurar conexão nem trava durante um trabalho longo.
   private reserve(now: Date): Promise<DueJob[]> {
     return this.prisma.$transaction(async (tx) => {
+      const leaseLimit = new Date(now.getTime() - RUNNING_LEASE_MS);
       const rows = await tx.$queryRaw<DueJob[]>`
-        SELECT id, type, payload, attempts FROM background_jobs
-        WHERE status = 'PENDING' AND "runAt" <= ${now}
+        SELECT id, type, payload, attempts, status FROM background_jobs
+        WHERE (status = 'PENDING' AND "runAt" <= ${now})
+           OR (status = 'RUNNING' AND "updatedAt" < ${leaseLimit})
         ORDER BY "runAt"
         LIMIT ${BATCH_SIZE}
         FOR UPDATE SKIP LOCKED`;
-      if (rows.length > 0) {
+      const runnable: DueJob[] = [];
+      for (const row of rows) {
+        if (row.status === "PENDING") {
+          runnable.push(row);
+          continue;
+        }
+        // Retomada conta como uma tentativa, para uma tarefa que derruba o
+        // processo sempre chegar a FAILED.
+        const attempts = row.attempts + 1;
+        if (attempts >= MAX_ATTEMPTS) {
+          await tx.backgroundJob.update({
+            where: { id: row.id },
+            data: { attempts, status: "FAILED", lastError: "Tempo esgotado" },
+          });
+        } else {
+          await tx.backgroundJob.update({
+            where: { id: row.id },
+            data: { attempts, status: "RUNNING" },
+          });
+          runnable.push({ ...row, attempts });
+        }
+      }
+      const pendingIds = runnable
+        .filter((r) => r.status === "PENDING")
+        .map((r) => r.id);
+      if (pendingIds.length > 0) {
         await tx.backgroundJob.updateMany({
-          where: { id: { in: rows.map((r) => r.id) } },
+          where: { id: { in: pendingIds } },
           data: { status: "RUNNING" },
         });
       }
-      return rows;
+      return runnable;
     });
   }
 
