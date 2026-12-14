@@ -174,23 +174,25 @@ export class TermPdfService implements OnModuleInit {
     // gerações simultâneas geram bytes diferentes (data de criação do pdfmake)
     // e o hash no banco tem de bater com o arquivo final.
     const temp = await this.files.saveTemp(document.id, pdf);
-    let registered: Prisma.BatchPayload;
     try {
-      registered = await this.prisma.termDocument.updateMany({
-        where: { id: document.id, pdfGeneratedAt: null },
-        data: {
-          pdfSha256: createHash("sha256").update(pdf).digest("hex"),
-          pdfGeneratedAt: new Date(),
-        },
+      // O registro e o rename ficam na mesma transação: se o rename falhar, o
+      // registro desfaz e a tarefa tenta de novo (nunca "gerado" sem arquivo).
+      // Uma execução concorrente espera o lock da linha, vê count 0 e desiste.
+      const won = await this.prisma.$transaction(async (tx) => {
+        const { count } = await tx.termDocument.updateMany({
+          where: { id: document.id, pdfGeneratedAt: null },
+          data: {
+            pdfSha256: createHash("sha256").update(pdf).digest("hex"),
+            pdfGeneratedAt: new Date(),
+          },
+        });
+        if (count === 1) await this.files.commit(document.id, temp);
+        return count === 1;
       });
+      if (!won) await this.files.discard(temp);
     } catch (error) {
       await this.files.discard(temp);
       throw error;
-    }
-    if (registered.count === 1) {
-      await this.files.commit(document.id, temp);
-    } else {
-      await this.files.discard(temp);
     }
   }
 

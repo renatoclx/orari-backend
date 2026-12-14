@@ -90,6 +90,7 @@ describe("TermPdfService", () => {
   let service: TermPdfService;
   const prismaMock = {
     termDocument: { findFirst: vi.fn(), updateMany: vi.fn() },
+    $transaction: vi.fn(),
     user: { findMany: vi.fn() },
   };
   const auditMock = { record: vi.fn() };
@@ -107,6 +108,9 @@ describe("TermPdfService", () => {
     prismaMock.termDocument.findFirst.mockResolvedValue(document());
     prismaMock.termDocument.updateMany.mockResolvedValue({ count: 1 });
     fileMock.saveTemp.mockResolvedValue(TEMP);
+    prismaMock.$transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
+      fn(prismaMock),
+    );
     prismaMock.user.findMany.mockResolvedValue([
       { id: "admin-1", name: "Ana Paula" },
     ]);
@@ -168,6 +172,26 @@ describe("TermPdfService", () => {
 
       expect(fileMock.discard).toHaveBeenCalledWith(TEMP);
       expect(fileMock.commit).not.toHaveBeenCalled();
+    });
+
+    it("rename falha: o erro sobe dentro da transação (registro desfeito), o temporário é apagado", async () => {
+      fileMock.commit.mockRejectedValue(new Error("rename"));
+      // Transação de verdade desfaz ao lançar; o mock só repassa o erro.
+      let thrownInside = false;
+      prismaMock.$transaction.mockImplementation(
+        async (fn: (tx: unknown) => unknown) => {
+          try {
+            return await fn(prismaMock);
+          } catch (error) {
+            thrownInside = true;
+            throw error;
+          }
+        },
+      );
+
+      await expect(service.generate(DOCUMENT_ID)).rejects.toThrow("rename");
+      expect(thrownInside).toBe(true);
+      expect(fileMock.discard).toHaveBeenCalledWith(TEMP);
     });
 
     it("falha ao registrar no banco: apaga o temporário e lança (a fila tenta de novo)", async () => {
