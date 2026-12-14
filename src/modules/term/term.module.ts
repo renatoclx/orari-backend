@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { StorageModule } from "../../common/storage/storage.module";
 import { AnamnesisModule } from "../anamnesis/anamnesis.module";
 import { CompanyAccessModule } from "../company-access/company-access.module";
 import { PeopleModule } from "../people/people.module";
@@ -14,7 +15,8 @@ import { TermTemplateController } from "./term-template.controller";
 import { TermTemplateService } from "./term-template.service";
 
 @Module({
-  imports: [AnamnesisModule, CompanyAccessModule, PeopleModule],
+  // StorageModule: o PDF do termo lê a logo da empresa pelo LocalFileStorage.
+  imports: [AnamnesisModule, CompanyAccessModule, PeopleModule, StorageModule],
   // MySignatureController antes de TermController: a rota fixa /terms/my-signature
   // precisa vencer a GET /terms/:id.
   controllers: [TermTemplateController, MySignatureController, TermController],
