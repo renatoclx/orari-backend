@@ -135,6 +135,15 @@ export class TermClientAppService {
     return this.pdfService.downloadForAccount(id, owner, ip);
   }
 
+  async revocationPdf(
+    accountId: string,
+    id: string,
+    ip?: string,
+  ): Promise<Buffer> {
+    const { owner } = await this.owned(accountId, id);
+    return this.pdfService.downloadRevocationForAccount(id, owner, ip);
+  }
+
   // Cadastros da conta nos locais com `terms`: o filtro de dono de toda leitura.
   private async ownerOf(
     accountId: string,

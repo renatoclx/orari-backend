@@ -26,11 +26,13 @@ import { AuditService } from "../audit/audit.service";
 import { readFrozenContent } from "./term-frozen-content";
 import { TermFileStorage } from "./term-file-storage";
 import { buildTermPdf } from "./term-pdf-document";
+import { buildTermRevocationPdf } from "./term-revocation-pdf-document";
 
 export const GENERATE_PDF_JOB = "term.generate-pdf";
 const NOT_READY =
   "O documento ainda está sendo gerado. Tente de novo em instantes";
 const NOT_SIGNED = "Este termo ainda não foi assinado";
+const NOT_REVOKED = "Este termo não foi revogado";
 const NO_RETRY = "O documento não precisa ser gerado de novo";
 
 // Só termo assinado (ou assinado e depois revogado) tem PDF.
@@ -274,6 +276,135 @@ export class TermPdfService implements OnModuleInit {
       entityId: document.id,
       clientId: document.clientId,
       ip,
+    });
+    return pdf;
+  }
+
+  /** Comprovante de revogação (gerado na hora); só de termo revogado, senão 409. */
+  downloadRevocation(
+    id: string,
+    currentUser: AuthenticatedUser,
+    ip?: string,
+  ): Promise<Buffer> {
+    return this.deliverRevocation(id, currentUser.companyId, ip, {
+      userId: currentUser.id,
+    });
+  }
+
+  /** Mesmo comprovante para o cliente no app (posse já conferida). */
+  downloadRevocationForAccount(
+    id: string,
+    owner: { companyId: string; clientAccountId: string },
+    ip?: string,
+  ): Promise<Buffer> {
+    return this.deliverRevocation(id, owner.companyId, ip, {
+      userId: null,
+      clientAccountId: owner.clientAccountId,
+    });
+  }
+
+  // Os dados da revogação não mudam depois de gravados: não há arquivo nem tarefa,
+  // o PDF é montado a cada download.
+  private async deliverRevocation(
+    id: string,
+    companyId: string,
+    ip: string | undefined,
+    actor: { userId: string | null; clientAccountId?: string },
+  ): Promise<Buffer> {
+    const document = await this.prisma.termDocument.findFirst({
+      where: { id, companyId },
+      select: {
+        id: true,
+        clientId: true,
+        status: true,
+        title: true,
+        content: true,
+        pdfSha256: true,
+        revokedAt: true,
+        revokedByClient: true,
+        revokeReason: true,
+        revokedBy: { select: { name: true } },
+        signatures: { select: { signedAt: true } },
+        company: {
+          select: {
+            corporateReason: true,
+            fantasyName: true,
+            timezone: true,
+            logoUrl: true,
+            contacts: {
+              where: { isPrincipal: true, deletedAt: null },
+              select: { phone: true },
+              take: 1,
+            },
+            addresses: {
+              where: { isPrincipal: true, deletedAt: null },
+              select: {
+                cep: true,
+                street: true,
+                number: true,
+                complement: true,
+                neighborhood: true,
+                city: {
+                  select: { name: true, state: { select: { acronym: true } } },
+                },
+              },
+              take: 1,
+            },
+          },
+        },
+      },
+    });
+    if (!document) throw new NotFoundException("Termo não encontrado");
+    if (document.status !== TermStatus.REVOKED || !document.revokedAt) {
+      throw new ConflictException(NOT_REVOKED);
+    }
+    // O código do arquivo assinado ainda não existe (revogado antes de o PDF
+    // ficar pronto): o comprovante não teria o que identificar.
+    if (!document.pdfSha256) throw new ConflictException(NOT_READY);
+
+    const content = readFrozenContent(this.cryptoService, document.content);
+    const { company } = document;
+    const [address] = company.addresses;
+    const [contact] = company.contacts;
+    const signedAt = document.signatures.reduce<Date>(
+      (last, s) => (s.signedAt > last ? s.signedAt : last),
+      document.signatures[0]?.signedAt ?? document.revokedAt,
+    );
+
+    const definition = buildTermRevocationPdf({
+      company: {
+        name: company.fantasyName ?? company.corporateReason,
+        logo: await companyLogoDataUrl(company.logoUrl, this.logoStorage),
+        address: address ? formatAddress(address) : null,
+        phone: contact?.phone ? formatPhone(contact.phone) : null,
+      },
+      title: document.title,
+      client: { name: content.client.name, document: content.client.document },
+      professional: content.professional,
+      signedAt,
+      revokedAt: document.revokedAt,
+      revokedBy: {
+        client: document.revokedByClient,
+        userName: document.revokedBy?.name ?? null,
+      },
+      reason: document.revokeReason,
+      pdfSha256: document.pdfSha256,
+      timeZone: company.timezone,
+      generatedAt: new Date(),
+    });
+    const pdf = await pdfmake.createPdf(definition).getBuffer();
+
+    // Mesma ação do download do PDF assinado (nova ação exigiria migration);
+    // `details` diz qual dos dois documentos foi baixado.
+    await this.auditService.record({
+      companyId,
+      ...actor,
+      action: AuditAction.TERM_PDF_DOWNLOADED,
+      entityType: "TERM",
+      entityId: document.id,
+      clientId: document.clientId,
+      ip,
+      details: { document: "REVOCATION_RECEIPT" },
     });
     return pdf;
   }

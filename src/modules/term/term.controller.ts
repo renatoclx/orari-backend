@@ -86,6 +86,21 @@ export class TermController {
     });
   }
 
+  // Comprovante de revogação, gerado na hora; mesma feature/ação do PDF assinado.
+  @Get(":id/revocation-pdf")
+  @Header("Cache-Control", "no-store")
+  async revocationPdf(
+    @Param("id", ParseUUIDPipe) id: string,
+    @CurrentUser() currentUser: AuthenticatedUser,
+    @Ip() ip: string,
+  ) {
+    const pdf = await this.pdfService.downloadRevocation(id, currentUser, ip);
+    return new StreamableFile(pdf, {
+      type: "application/pdf",
+      disposition: 'inline; filename="comprovante-revogacao.pdf"',
+    });
+  }
+
   // Gerar o PDF de novo depois de a tarefa desistir: mexe no termo, por isso "Edita".
   @Post(":id/pdf/retry")
   @HttpCode(200)

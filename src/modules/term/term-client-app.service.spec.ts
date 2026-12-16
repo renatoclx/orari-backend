@@ -31,7 +31,10 @@ describe("TermClientAppService", () => {
   const appMock = { list: vi.fn(), findOneFull: vi.fn() };
   const signMock = { verifyIdentity: vi.fn(), signClient: vi.fn() };
   const documentMock = { revokeByClient: vi.fn() };
-  const pdfMock = { downloadForAccount: vi.fn() };
+  const pdfMock = {
+    downloadForAccount: vi.fn(),
+    downloadRevocationForAccount: vi.fn(),
+  };
   const signatureMock = { remember: vi.fn() };
   const service = new TermClientAppService(
     prismaMock as unknown as PrismaService,
@@ -220,10 +223,14 @@ describe("TermClientAppService", () => {
       await expect(service.pdf(ACCOUNT, "x")).rejects.toBeInstanceOf(
         NotFoundException,
       );
+      await expect(service.revocationPdf(ACCOUNT, "x")).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
       expect(signMock.verifyIdentity).not.toHaveBeenCalled();
       expect(signMock.signClient).not.toHaveBeenCalled();
       expect(documentMock.revokeByClient).not.toHaveBeenCalled();
       expect(pdfMock.downloadForAccount).not.toHaveBeenCalled();
+      expect(pdfMock.downloadRevocationForAccount).not.toHaveBeenCalled();
     });
 
     it("confere a identidade com o ator da conta e a empresa do documento", async () => {
@@ -312,6 +319,20 @@ describe("TermClientAppService", () => {
 
       await expect(service.pdf(ACCOUNT, "t1", "1.1.1.1")).resolves.toBe(bytes);
       expect(pdfMock.downloadForAccount).toHaveBeenCalledWith(
+        "t1",
+        { companyId: "company-a", clientAccountId: ACCOUNT },
+        "1.1.1.1",
+      );
+    });
+
+    it("baixa o comprovante de revogação pela conta", async () => {
+      const bytes = Buffer.from("%PDF");
+      pdfMock.downloadRevocationForAccount.mockResolvedValue(bytes);
+
+      await expect(
+        service.revocationPdf(ACCOUNT, "t1", "1.1.1.1"),
+      ).resolves.toBe(bytes);
+      expect(pdfMock.downloadRevocationForAccount).toHaveBeenCalledWith(
         "t1",
         { companyId: "company-a", clientAccountId: ACCOUNT },
         "1.1.1.1",

@@ -536,4 +536,103 @@ describe("TermPdfService", () => {
       ).rejects.toBeInstanceOf(NotFoundException);
     });
   });
+  describe("comprovante de revogação", () => {
+    const revoked = (over: Record<string, unknown> = {}) =>
+      document({
+        status: "REVOKED",
+        pdfSha256: "b".repeat(64),
+        pdfGeneratedAt: new Date(),
+        revokedAt: new Date("2026-12-14T15:30:00Z"),
+        revokedByClient: false,
+        revokeReason: "Mudei de ideia",
+        revokedBy: { name: "Júlia Recepção" },
+        ...over,
+      });
+    const ctx = { companyId: COMPANY_ID, clientAccountId: "account-1" };
+
+    it("gera o PDF na hora, sem gravar arquivo, e audita com o mesmo código de ação", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue(revoked());
+
+      const pdf = await service.downloadRevocation(
+        DOCUMENT_ID,
+        adminUser,
+        "1.1.1.1",
+      );
+
+      expect(pdf.subarray(0, 4).toString()).toBe("%PDF");
+      expect(prismaMock.termDocument.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: DOCUMENT_ID, companyId: COMPANY_ID },
+        }),
+      );
+      expect(fileMock.saveTemp).not.toHaveBeenCalled();
+      expect(queueMock.enqueue).not.toHaveBeenCalled();
+      expect(auditMock.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          companyId: COMPANY_ID,
+          userId: adminUser.id,
+          action: "TERM_PDF_DOWNLOADED",
+          entityType: "TERM",
+          entityId: DOCUMENT_ID,
+          clientId: "client-1",
+          ip: "1.1.1.1",
+          details: { document: "REVOCATION_RECEIPT" },
+        }),
+      );
+    });
+
+    it("pelo app: audita com a conta, sem usuário", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue(
+        revoked({ revokedByClient: true, revokedBy: null }),
+      );
+
+      const pdf = await service.downloadRevocationForAccount(
+        DOCUMENT_ID,
+        ctx,
+        "2.2.2.2",
+      );
+
+      expect(pdf.subarray(0, 4).toString()).toBe("%PDF");
+      expect(auditMock.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: null,
+          clientAccountId: "account-1",
+          details: { document: "REVOCATION_RECEIPT" },
+        }),
+      );
+    });
+
+    it("termo que não está revogado: 409 sem auditar", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue(
+        revoked({ status: "SIGNED" }),
+      );
+
+      await expect(
+        service.downloadRevocation(DOCUMENT_ID, adminUser),
+      ).rejects.toThrow(new ConflictException("Este termo não foi revogado"));
+      expect(auditMock.record).not.toHaveBeenCalled();
+    });
+
+    it("revogado antes de o PDF ficar pronto (sem código): 409", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue(
+        revoked({ pdfSha256: null, pdfGeneratedAt: null }),
+      );
+
+      await expect(
+        service.downloadRevocation(DOCUMENT_ID, adminUser),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(auditMock.record).not.toHaveBeenCalled();
+    });
+
+    it("outra empresa ou inexistente: 404", async () => {
+      prismaMock.termDocument.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.downloadRevocation(DOCUMENT_ID, adminUser),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(
+        service.downloadRevocationForAccount(DOCUMENT_ID, ctx),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
 });

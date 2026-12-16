@@ -84,6 +84,25 @@ export class PortalTermsController {
     });
   }
 
+  // Comprovante de revogação (gerado na hora); também antes de :id.
+  @Get(":id/revocation-pdf")
+  @Header("Cache-Control", "no-store")
+  @ApiOperation({
+    summary:
+      "Comprovante de revogação em PDF (409 se o termo não foi revogado)",
+  })
+  async revocationPdf(
+    @CurrentAccount() account: PortalAccount,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Ip() ip: string,
+  ) {
+    const pdf = await this.terms.revocationPdf(account.accountId, id, ip);
+    return new StreamableFile(pdf, {
+      type: "application/pdf",
+      disposition: 'inline; filename="comprovante-revogacao.pdf"',
+    });
+  }
+
   @Get(":id")
   @ApiOperation({ summary: "Detalhe do termo (outra conta ou sem terms: 404)" })
   findOne(
