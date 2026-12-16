@@ -1,6 +1,6 @@
 # Termos
 
-> Documentos que o cliente lê, consente e assina (termos de consentimento, recomendações, autorização de uso de imagem). Uso geral, só no plano Clinical. Desenho: `frontend/docs/superpowers/specs/2026-12-08-termos-e-assinatura-design.md`. Este documento cobre os **modelos de termo** (implementados); envio, assinatura, PDF e revogação entram com os próximos planos.
+> Documentos que o cliente lê, consente e assina (termos de consentimento, recomendações, autorização de uso de imagem). Uso geral, só no plano Clinical. Desenho: `frontend/docs/superpowers/specs/2026-12-08-termos-e-assinatura-design.md`. Cobre modelos, envio, assinatura, PDF, avisos, apps, revogação e comprovante.
 
 ## Modelos de termo
 
@@ -23,6 +23,49 @@
   - Todo campo precisa aparecer no texto, e toda etiqueta de campo precisa de um campo existente.
   - Chave repetida: formato inválido.
 - **Itens de marcar** (até 20): `key` no mesmo padrão e texto até 500. O cliente marca ou não ao assinar; a recusa não impede a assinatura. Chave repetida: formato inválido.
+
+## Envio e assinatura
+
+- O texto é congelado no envio. Situações pelas assinaturas: `AWAITING_BOTH`, `AWAITING_CLIENT`, `AWAITING_PROFESSIONAL` e `SIGNED`; depois, `REVOKED` ou `CANCELLED`.
+- Formas de assinatura: `PANEL` ("Na plataforma"), `IN_PERSON` ("Presencialmente, neste aparelho") e `APP` ("Pelo app"). Estilo: `DRAWN` ou `TYPED`.
+- **Identidade do cliente:** CPF e data de nascimento conferidos com o cadastro. Depois de 3 erros, trava por 15 minutos (429). As respostas trazem `reason` e `attemptsLeft`.
+- **Profissional sem "Minha assinatura":** 400 "Cadastre sua assinatura antes de assinar".
+
+## PDF
+
+- Gerado em segundo plano (job `term.generate-pdf`) depois da última assinatura.
+- Gravado cifrado, com o SHA-256 no banco. Nunca é gerado de novo.
+
+## Avisos
+
+- O job `term.notify` entra na fila dentro da transação do envio.
+- **Cliente:** "Novo termo para assinar" (ClientMessage do tipo `TERM`, sem opção de desligar).
+- **Profissional:** só se a assinatura dele ainda falta. Link `/app/termos/<id>`, ou `/termos/<id>` para ADMIN.
+
+## Apps
+
+- **Cliente:**
+  - Rotas `/portal-account/terms`.
+  - Acesso pela conta: as pessoas dela do tipo CLIENT, nos locais com `terms`; fora disso, 404.
+  - Os termos ficam acessíveis mesmo com o portal fechado.
+- **Profissional:** rotas `/professional-app/terms`, só os termos pendentes dele.
+- **Assinatura guardada do cliente:**
+  - A última assinatura usada no app fica cifrada em `ClientAccount.signatureImage` e `signatureStyle`.
+  - `GET` e `DELETE /portal-account/terms/my-signature`.
+  - Se guardar falhar, a assinatura do termo não é desfeita.
+
+## Revogação e comprovante
+
+- **Cliente:** revoga pelo app sem motivo (`revokedByClient`).
+- **Painel:** registra a revogação com motivo, a pedido do cliente.
+- O PDF assinado não muda.
+- **Comprovante de revogação:**
+  - PDF gerado na hora do download, sem arquivo guardado.
+  - Traz as datas, quem revogou, o motivo e o código do PDF assinado.
+  - Rotas: `/terms/:id/revocation-pdf` (painel) e `/portal-account/terms/:id/revocation-pdf` (app).
+  - Termo que não está revogado: 409.
+  - O download fica na auditoria como `TERM_PDF_DOWNLOADED`, com `document: REVOCATION_RECEIPT`.
+- Auditoria do app: `userId` nulo e `clientAccountId` preenchido, exibido como "Cliente (pelo app)".
 
 ## Acesso e plano
 
