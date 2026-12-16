@@ -117,7 +117,7 @@ describe("PeopleService", () => {
         expect.objectContaining({
           data: expect.objectContaining({
             professionalRegistration: "Coren 228.054",
-          }),
+          }) as unknown,
         }),
       );
     });
