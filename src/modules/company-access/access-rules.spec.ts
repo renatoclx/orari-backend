@@ -81,6 +81,24 @@ describe("assertValidAccess", () => {
     );
   });
 
+  it("a mensagem de dependência chama Termos pelo nome, não pela chave", () => {
+    // Só Termos liberado: falta ver Clientes.
+    const matrix = [full("terms"), full("professionals")];
+    expect(() => assertValidAccess(matrix)).toThrow(
+      /Para liberar Termos, libere Visualiza em Clientes/,
+    );
+  });
+
+  it("Termos exige ver Modelos de termo (o envio lista os modelos)", () => {
+    const matrix = ["terms", "clients", "professionals"].map(full);
+    expect(() => assertValidAccess(matrix)).toThrow(
+      /Para liberar Termos, libere Visualiza em Modelos de termo/,
+    );
+    expect(() =>
+      assertValidAccess([...matrix, full("term-templates")]),
+    ).not.toThrow();
+  });
+
   it("funcionalidade sem Visualiza não puxa dependência", () => {
     // Só os cadastros liberados; turmas, agendamentos etc. desligados.
     const matrix = ["clients", "professionals", "services"].map(full);
@@ -93,6 +111,9 @@ describe("defaultFeatureAccessRows", () => {
     const rows = defaultFeatureAccessRows();
     expect(rows.map((r) => r.feature)).not.toContain("class-groups");
     expect(rows.map((r) => r.feature)).not.toContain("anamnesis");
+    // Modelos de termo: só no plano Clinical, liberados pelo SUPER_ADMIN.
+    expect(rows.map((r) => r.feature)).not.toContain("term-templates");
+    expect(rows.map((r) => r.feature)).not.toContain("terms");
     const asInput = rows.map((r) => ({
       feature: r.feature,
       view: r.canView,

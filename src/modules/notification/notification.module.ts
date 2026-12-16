@@ -5,7 +5,7 @@ import { CompanyModule } from "../company/company.module";
 import { PortalModule } from "../portal/portal.module";
 import { AdminSummaryJob } from "./admin-summary.job";
 import { AppointmentNotifierListener } from "./appointment-notifier.listener";
-import { NotificationDispatcher } from "./notification-dispatcher.service";
+import { NotificationDispatcherModule } from "./notification-dispatcher.module";
 import { NotificationController } from "./notification.controller";
 import { NotificationService } from "./notification.service";
 import { NotifierCompanies } from "./notifier-companies.service";
@@ -24,11 +24,11 @@ import { ProfessionalNotifierJob } from "./professional-notifier.job";
     CompanyAccessModule,
     PortalModule,
     AutoMessageModule,
+    NotificationDispatcherModule,
   ],
   controllers: [NotificationController],
   providers: [
     NotificationService,
-    NotificationDispatcher,
     AppointmentNotifierListener,
     ProfessionalAppointmentListener,
     ProfessionalNotifierJob,
@@ -37,6 +37,6 @@ import { ProfessionalNotifierJob } from "./professional-notifier.job";
     AdminSummaryJob,
     WelcomeListener,
   ],
-  exports: [NotificationDispatcher],
+  exports: [NotificationDispatcherModule],
 })
 export class NotificationModule {}

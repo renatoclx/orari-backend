@@ -2,7 +2,9 @@ import { Injectable } from "@nestjs/common";
 import { AppointmentStatus } from "../../../generated/prisma/enums";
 import type { AuthenticatedUser } from "../../common/interfaces/authenticated-user.interface";
 import { PrismaService } from "../../prisma/prisma.service";
+import { CompanyAccessService } from "../company-access/company-access.service";
 import { CompanyService } from "../company/company.service";
+import { PENDING_FOR_PROFESSIONAL } from "../term/term-app.service";
 import { buildHome, homeRanges, type HomeRow } from "./professional-home";
 import { ProfessionalLinkService } from "./professional-link.service";
 
@@ -53,6 +55,7 @@ export class ProfessionalHomeService {
     private readonly prisma: PrismaService,
     private readonly companyService: CompanyService,
     private readonly link: ProfessionalLinkService,
+    private readonly access: CompanyAccessService,
   ) {}
 
   async find(user: AuthenticatedUser, now = new Date()) {
@@ -61,7 +64,7 @@ export class ProfessionalHomeService {
     const range = homeRanges(now, timeZone);
     const base = { companyId: user.companyId, professionalId };
 
-    const [rows, upcoming] = await Promise.all([
+    const [rows, upcoming, pendingTerms] = await Promise.all([
       this.prisma.appointment.findMany({
         where: { ...base, startAt: { gte: range.from, lt: range.to } },
         orderBy: { startAt: "asc" },
@@ -80,8 +83,28 @@ export class ProfessionalHomeService {
         take: UPCOMING_ROWS,
         select,
       }),
+      this.countPendingTerms(user, professionalId),
     ]);
 
-    return buildHome(rows.map(toRow), upcoming.map(toRow), now, timeZone);
+    return {
+      ...buildHome(rows.map(toRow), upcoming.map(toRow), now, timeZone),
+      pendingTerms,
+    };
+  }
+
+  // Termos esperando a assinatura dele; 0 quando a empresa não tem a
+  // funcionalidade (o app esconde o aviso em vez de mostrar uma lista barrada).
+  private async countPendingTerms(
+    user: AuthenticatedUser,
+    professionalId: string,
+  ): Promise<number> {
+    if (!(await this.access.can(user.companyId, "terms", "view"))) return 0;
+    return this.prisma.termDocument.count({
+      where: {
+        companyId: user.companyId,
+        professionalId,
+        status: { in: PENDING_FOR_PROFESSIONAL },
+      },
+    });
   }
 }

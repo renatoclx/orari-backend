@@ -55,15 +55,17 @@ export class CompanyController {
    * As rotas "me" (a empresa do token) vêm antes das rotas ":id": como o id é
    * validado como UUID, "me" cairia nelas e responderia 400.
    */
-  // Nome e logo da própria empresa: funcionalidade Configurações.
+  // Nome, endereço e logo da própria empresa: funcionalidade Configurações.
   @Feature("settings")
   @FeatureAction("edit")
   @Patch("me")
   @Roles(UserType.ADMIN, UserType.SUPER_ADMIN)
   @ApiOperation({
-    summary: "O administrador altera o nome fantasia da própria empresa",
+    summary:
+      "O administrador altera o nome fantasia e o endereço da própria empresa",
     description:
-      "Só o nome fantasia; os demais dados cadastrais são do SUPER_ADMIN " +
+      "Nome fantasia e endereço principal (address: objeto cria ou atualiza, " +
+      "null remove, ausente não altera); os demais dados cadastrais são do SUPER_ADMIN " +
       "(PATCH /companies/:id). Texto vazio ou nulo remove o nome fantasia.",
   })
   updateOwn(

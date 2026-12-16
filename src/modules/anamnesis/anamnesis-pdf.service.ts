@@ -1,4 +1,4 @@
-import { dirname, join, posix, resolve } from "node:path";
+import { resolve } from "node:path";
 import { readFile } from "node:fs/promises";
 import { Injectable } from "@nestjs/common";
 // O pdfmake exporta uma instância (module.exports); só o `import =` a mantém inteira.
@@ -6,6 +6,8 @@ import { Injectable } from "@nestjs/common";
 import pdfmake = require("pdfmake");
 import { Prisma } from "../../../generated/prisma/client";
 import { AuditAction } from "../../../generated/prisma/enums";
+import { companyLogoDataUrl } from "../../common/pdf/company-logo";
+import { configurePdfFonts } from "../../common/pdf/pdf-fonts";
 import { detectImageExtension } from "../../common/storage/image-type";
 import { LocalFileStorage } from "../../common/storage/local-file-storage.service";
 import type { AuthenticatedUser } from "../../common/interfaces/authenticated-user.interface";
@@ -25,26 +27,7 @@ import type { ImageAnswer } from "./image-answer-rules";
 
 const AUDIT_ANAMNESIS = "ANAMNESIS";
 
-// Só as logos gravadas pelo upload (pasta companies) são lidas para o PDF.
-const LOGO_PUBLIC_PREFIX = "/uploads/companies/";
 const IMAGE_MIME = { jpg: "image/jpeg", png: "image/png" } as const;
-
-// Fonte que acompanha o pdfmake (Roboto, com acentos do português).
-const FONTS_DIR = join(
-  dirname(require.resolve("pdfmake/package.json")),
-  "fonts",
-  "Roboto",
-);
-
-// Fonte dos títulos, a mesma do sistema (Plus Jakarta Sans, licença OFL, em
-// assets/fonts). A pasta parte da raiz do projeto, onde a API roda (local e na
-// imagem, WORKDIR /app): o caminho relativo ao arquivo mudaria entre src e dist.
-const TITLE_FONTS_DIR = resolve(
-  process.cwd(),
-  "assets",
-  "fonts",
-  "plus-jakarta-sans",
-);
 
 // Imagem do rosto do mapa de aplicação (assets/anamnesis), lida uma vez e
 // guardada em memória: é fixa, igual para todas as clínicas.
@@ -108,26 +91,7 @@ export class AnamnesisPdfService {
     private readonly storage: LocalFileStorage,
     private readonly imageStorage: AnamnesisImageStorage,
   ) {
-    pdfmake.setFonts({
-      Roboto: {
-        normal: join(FONTS_DIR, "Roboto-Regular.ttf"),
-        bold: join(FONTS_DIR, "Roboto-Medium.ttf"),
-        italics: join(FONTS_DIR, "Roboto-Italic.ttf"),
-        bolditalics: join(FONTS_DIR, "Roboto-MediumItalic.ttf"),
-      },
-      // Títulos: o peso normal é o semi-negrito; `bold` é o negrito.
-      Jakarta: {
-        normal: join(TITLE_FONTS_DIR, "PlusJakartaSans-SemiBold.woff"),
-        bold: join(TITLE_FONTS_DIR, "PlusJakartaSans-Bold.woff"),
-        italics: join(TITLE_FONTS_DIR, "PlusJakartaSans-SemiBold.woff"),
-        bolditalics: join(TITLE_FONTS_DIR, "PlusJakartaSans-Bold.woff"),
-      },
-    });
-    // O documento só tem texto: nada de baixar recursos nem ler arquivos além das fontes.
-    pdfmake.setUrlAccessPolicy(() => false);
-    pdfmake.setLocalAccessPolicy(
-      (path) => path.startsWith(FONTS_DIR) || path.startsWith(TITLE_FONTS_DIR),
-    );
+    configurePdfFonts();
   }
 
   async generate(
@@ -157,7 +121,7 @@ export class AnamnesisPdfService {
       timeZone: company.timezone,
       includeHistory,
       clinic: this.clinicParty(company),
-      clinicLogo: await this.logoDataUrl(company.logoUrl),
+      clinicLogo: await companyLogoDataUrl(company.logoUrl, this.storage),
       // Só lê a imagem do mapa quando a ficha tem essa pergunta.
       applicationMapImage: view.version.questions.some(
         (question) => question.type === "APPLICATION_MAP",
@@ -180,28 +144,6 @@ export class AnamnesisPdfService {
     });
 
     return pdf;
-  }
-
-  /**
-   * Logo da clínica como data URL (PNG ou JPEG, conferidos pelo conteúdo do
-   * arquivo). A logo é enfeite: qualquer problema (sem logo, URL externa, arquivo
-   * ausente ou de outro formato) resulta em PDF sem ela, nunca em erro.
-   */
-  private async logoDataUrl(logoUrl: string | null): Promise<string | null> {
-    // Normaliza antes de conferir a pasta: "/uploads/companies/../people/x.png"
-    // começa com o prefixo, mas aponta para a pasta das fotos de pessoas.
-    const path = logoUrl && posix.normalize(logoUrl);
-    if (!path?.startsWith(LOGO_PUBLIC_PREFIX)) {
-      return null;
-    }
-
-    const content = await this.storage.read(path);
-    const extension = content && detectImageExtension(content);
-    if (!content || !extension) {
-      return null;
-    }
-
-    return `data:${IMAGE_MIME[extension]};base64,${content.toString("base64")}`;
   }
 
   /**

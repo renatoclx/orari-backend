@@ -33,6 +33,7 @@ import { AnamnesisService } from "./anamnesis.service";
     AnamnesisService,
     AnamnesisTemplateService,
   ],
-  exports: [AnamnesisAccessService],
+  // O criptógrafo é reaproveitado pelos termos (mesma chave e formato).
+  exports: [AnamnesisAccessService, AnamnesisCryptoService],
 })
 export class AnamnesisModule {}

@@ -97,8 +97,29 @@ describe("PeopleService", () => {
       );
       expect(prismaMock.people.create).toHaveBeenCalledWith({
         data: { ...dto, normalizedName: "maria", companyId: COMPANY_ID },
-        omit: { normalizedName: true },
+        omit: {
+          normalizedName: true,
+          signatureImage: true,
+          signatureStyle: true,
+        },
       });
+    });
+
+    it("deve repassar o registro profissional ao Prisma", async () => {
+      prismaMock.people.create.mockResolvedValue(people);
+
+      await peopleService.create(
+        { ...dto, professionalRegistration: "Coren 228.054" },
+        COMPANY_ID,
+      );
+
+      expect(prismaMock.people.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            professionalRegistration: "Coren 228.054",
+          }) as unknown,
+        }),
+      );
     });
 
     it("deve lançar ConflictException para documento repetido na empresa", async () => {
@@ -179,7 +200,11 @@ describe("PeopleService", () => {
             },
           },
         }) as unknown,
-        omit: { normalizedName: true },
+        omit: {
+          normalizedName: true,
+          signatureImage: true,
+          signatureStyle: true,
+        },
       });
     });
 
@@ -559,7 +584,11 @@ describe("PeopleService", () => {
       ).rejects.toBeInstanceOf(NotFoundException);
       expect(prismaMock.people.findFirst).toHaveBeenCalledWith({
         where: { id: "1", companyId: COMPANY_ID, deletedAt: null },
-        omit: { normalizedName: true },
+        omit: {
+          normalizedName: true,
+          signatureImage: true,
+          signatureStyle: true,
+        },
       });
     });
   });
@@ -642,7 +671,31 @@ describe("PeopleService", () => {
           normalizedName: "maria conceicao",
           updatedAt: anyDate,
         },
-        omit: { normalizedName: true },
+        omit: {
+          normalizedName: true,
+          signatureImage: true,
+          signatureStyle: true,
+        },
+      });
+    });
+
+    it("deve limpar o registro profissional quando recebe null", async () => {
+      prismaMock.people.findFirst.mockResolvedValue(people);
+
+      await peopleService.update(
+        "1",
+        { professionalRegistration: null },
+        COMPANY_ID,
+      );
+
+      expect(prismaMock.people.update).toHaveBeenCalledWith({
+        where: { id: "1" },
+        data: { professionalRegistration: null, updatedAt: anyDate },
+        omit: {
+          normalizedName: true,
+          signatureImage: true,
+          signatureStyle: true,
+        },
       });
     });
 
@@ -654,7 +707,11 @@ describe("PeopleService", () => {
       expect(prismaMock.people.update).toHaveBeenCalledWith({
         where: { id: "1" },
         data: { profession: "Médica", updatedAt: anyDate },
-        omit: { normalizedName: true },
+        omit: {
+          normalizedName: true,
+          signatureImage: true,
+          signatureStyle: true,
+        },
       });
     });
 
@@ -689,7 +746,11 @@ describe("PeopleService", () => {
       expect(prismaMock.people.update).toHaveBeenCalledWith({
         where: { id: "1" },
         data: { deletedAt: null, updatedAt: anyDate },
-        omit: { normalizedName: true },
+        omit: {
+          normalizedName: true,
+          signatureImage: true,
+          signatureStyle: true,
+        },
       });
     });
 

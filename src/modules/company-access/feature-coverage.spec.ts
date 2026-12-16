@@ -10,6 +10,7 @@ import { AnamnesisController } from "../anamnesis/anamnesis.controller";
 import { AnamnesisTemplateController } from "../anamnesis/anamnesis-template.controller";
 import { AppointmentController } from "../appointment/appointment.controller";
 import { AuditController } from "../audit/audit.controller";
+import { TermTemplateController } from "../term/term-template.controller";
 import { AutoMessageController } from "../auto-message/auto-message.controller";
 import { MessageCampaignController } from "../message-campaign/message-campaign.controller";
 import { ClientPortfolioController } from "../client-portfolio/client-portfolio.controller";
@@ -33,6 +34,7 @@ import { AgendaBlockController } from "../agenda-block/agenda-block.controller";
 import { OnboardingController } from "../onboarding/onboarding.controller";
 import { ProfessionalAppController } from "../professional-app/professional-app.controller";
 import { ProfessionalCommissionController } from "../professional-app/professional-commission.controller";
+import { ProfessionalTermsController } from "../professional-app/professional-terms.controller";
 import { AuthController } from "../auth/auth.controller";
 import { BusinessHourController } from "../business-hour/business-hour.controller";
 import { CityController } from "../city/city.controller";
@@ -57,6 +59,7 @@ import { PortalAppointmentController } from "../portal/portal-appointment.contro
 import { PortalCatalogController } from "../portal/portal-catalog.controller";
 import { PortalDirectoryController } from "../portal/portal-directory.controller";
 import { PortalPushController } from "../portal/portal-push.controller";
+import { PortalTermsController } from "../portal/portal-terms.controller";
 import { PortalSettingsController } from "../portal/portal-settings.controller";
 import { RecurringAppointmentController } from "../recurring-appointment/recurring-appointment.controller";
 import { ServiceController } from "../service/service.controller";
@@ -81,6 +84,8 @@ const EXEMPT: Record<string, string> = {
     "vitrine pública do portal (só abre com o portal ligado e no plano)",
   PortalDirectoryController:
     "busca pública de estabelecimentos (só os de portal ligado, no plano e que escolheram aparecer)",
+  PortalTermsController:
+    "termos da conta do cliente no app (PortalAuthGuard); só dos locais com a funcionalidade terms, conferida no service",
   PortalPushController:
     "avisos do app e caixa de Avisos do cliente (PortalAuthGuard, token do portal)",
   CityController: "dado de referência (cidades)",
@@ -106,6 +111,7 @@ const CONTROLLERS: Controller[] = [
   AddressController,
   AnamnesisController,
   AnamnesisTemplateController,
+  TermTemplateController,
   AppointmentController,
   AuditController,
   AutoMessageController,
@@ -126,6 +132,7 @@ const CONTROLLERS: Controller[] = [
   AgendaBlockController,
   ProfessionalAppController,
   ProfessionalCommissionController,
+  ProfessionalTermsController,
   AuthController,
   BusinessHourController,
   CityController,
@@ -148,6 +155,7 @@ const CONTROLLERS: Controller[] = [
   PortalCatalogController,
   PortalDirectoryController,
   PortalPushController,
+  PortalTermsController,
   PortalSettingsController,
   PlanController,
   RecurringAppointmentController,
@@ -249,6 +257,11 @@ describe("cobertura do perfil só de app (PROFESSIONAL)", () => {
       "ProfessionalCommissionController.findClosings",
       "ProfessionalCommissionController.findCommissions",
       "ProfessionalCommissionController.findSummary",
+      "ProfessionalTermsController.findAll",
+      "ProfessionalTermsController.findOne",
+      "ProfessionalTermsController.getMySignature",
+      "ProfessionalTermsController.saveMySignature",
+      "ProfessionalTermsController.sign",
     ]);
   });
 });

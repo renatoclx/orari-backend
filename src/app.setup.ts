@@ -21,8 +21,8 @@ type Env = Record<string, string | undefined>;
 // aparecem no portal e no login. Todo o resto exige link assinado.
 const PUBLIC_UPLOAD_FOLDERS = new Set(["companies"]);
 // Pastas que o /uploads nunca entrega, nem com link assinado: as fotos da
-// anamnese só saem pela API, que confere o acesso e decifra.
-const BLOCKED_UPLOAD_FOLDERS = new Set(["anamnesis"]);
+// anamnese e os PDFs dos termos só saem pela API, que confere o acesso e decifra.
+const BLOCKED_UPLOAD_FOLDERS = new Set(["anamnesis", "terms"]);
 
 /**
  * Porteiro do /uploads, antes dos arquivos estáticos: a foto privada só sai com
@@ -103,6 +103,10 @@ export function configureApp(app: NestExpressApplication, env: Env): void {
   if (proxies > 0) {
     app.set("trust proxy", proxies);
   }
+
+  // A assinatura desenhada (PNG de até 200 KB) vira ~273 KB em data URL; o limite
+  // padrão de 100 KB recusaria o envio antes da validação da assinatura.
+  app.useBodyParser("json", { limit: "300kb" });
 
   app.use(
     helmet({

@@ -47,6 +47,10 @@ model User {
   messageCampaigns          MessageCampaign[]
   agendaBlocks              AgendaBlock[]
   anamnesisTemplateVersions AnamnesisTemplateVersion[]
+  termTemplateVersions      TermTemplateVersion[]
+  termsSent                 TermDocument[]               @relation("TermSentBy")
+  termsCancelled            TermDocument[]               @relation("TermCancelledBy")
+  termsRevoked              TermDocument[]               @relation("TermRevokedBy")
   anamnesisEntries          AnamnesisEntry[]
   anamnesisImagesUploaded   AnamnesisImage[]             @relation("AnamnesisImageUploadedBy")
   anamnesisImagesRemoved    AnamnesisImage[]             @relation("AnamnesisImageRemovedBy")
@@ -204,6 +208,8 @@ model Company {
   userNotifications     UserNotification[]
   auditLogs             AuditLog[]
   anamnesisTemplates    AnamnesisTemplate[]
+  termTemplates         TermTemplate[]
+  termDocuments         TermDocument[]
   anamneses             Anamnesis[]
   anamnesisImages       AnamnesisImage[]
   appointments          Appointment[]
@@ -240,35 +246,41 @@ model Company {
 }
 
 model People {
-  id                 String     @id @default(uuid())
-  name               String
+  id                       String              @id @default(uuid())
+  name                     String
   // Nome sem acentos e em minúsculas, mantido pela aplicação para a busca (ver normalizeForSearch).
-  normalizedName     String
+  normalizedName           String
   // Opcionais: o cliente poderá se cadastrar só com nome e telefone (contato).
   // CPF (11) ou, só no fornecedor, CNPJ (14), sem máscara.
-  document           String?    @db.VarChar(14)
-  birthDate          DateTime?  @db.Date
-  profession         String?
-  type               PeopleType
-  companyId          String
-  createdAt          DateTime   @default(now())
-  updatedAt          DateTime?
-  deletedAt          DateTime?
-  note               String?
+  document                 String?             @db.VarChar(14)
+  birthDate                DateTime?           @db.Date
+  profession               String?
+  // Conselho e número, ex.: Coren 228.054; vai sob a assinatura nos termos.
+  professionalRegistration String?
+  // "Minha assinatura" do profissional: PNG em data URL, cifrado (AES-256-GCM).
+  signatureImage           String?
+  // Forma da assinatura salva; null enquanto não há assinatura.
+  signatureStyle           TermSignatureStyle?
+  type                     PeopleType
+  companyId                String
+  createdAt                DateTime            @default(now())
+  updatedAt                DateTime?
+  deletedAt                DateTime?
+  note                     String?
   // Caminho público da foto (ex.: /uploads/people/<arquivo>.jpg), preenchido pelo upload.
-  photoUrl           String?
+  photoUrl                 String?
   // Conta do app do cliente ligada a este cadastro (só pelo link da clínica ou
   // pelo cadastro feito no próprio app); no máximo um cadastro por conta em cada clínica.
-  clientAccountId    String?
+  clientAccountId          String?
   // false: o cliente entrou sozinho pelo app e a clínica ainda não confirmou o
   // cadastro (telefone não conferido); até lá, no máximo 2 agendamentos futuros pelo app.
-  portalConfirmed    Boolean    @default(true)
+  portalConfirmed          Boolean             @default(true)
   // Só para profissional: recebe comissão (padrão sim; o vinculado a um usuário
   // ADMIN nasce sem). Religar vale dali em diante (commissionSince).
-  receivesCommission Boolean    @default(true)
-  commissionSince    DateTime?
+  receivesCommission       Boolean             @default(true)
+  commissionSince          DateTime?
   // Só no fornecedor: categoria de despesa principal (pré-preenche a conta a pagar).
-  expenseCategoryId  String?
+  expenseCategoryId        String?
 
   company           Company               @relation(fields: [companyId], references: [id])
   expenseCategory   ExpenseCategory?      @relation(fields: [expenseCategoryId], references: [id])
@@ -299,6 +311,8 @@ model People {
   anamnesisEntriesAsAuthor    AnamnesisEntry[]       @relation("AnamnesisEntryProfessional")
   classGroupsAsProfessional   ClassGroup[]
   classSessionsAsProfessional ClassSession[]
+  termsAsClient               TermDocument[]         @relation("TermClient")
+  termsAsProfessional         TermDocument[]         @relation("TermProfessional")
 
   // Parcial: um registro excluído logicamente não bloqueia o reuso do documento.
   // Pessoas sem documento não entram em conflito entre si.
@@ -753,6 +767,8 @@ enum NotificationCategory {
   PENDING_SUMMARY
   // Boas-vindas do primeiro acesso (uma vez só, sem interruptor).
   WELCOME
+  // Termo para assinar (profissional); documento legal, sem interruptor de tipo.
+  TERM
 }
 
 /**
@@ -825,6 +841,13 @@ enum AuditAction {
   USER_RESTORED
   ANAMNESIS_TEMPLATE_CREATED
   ANAMNESIS_TEMPLATE_UPDATED
+  TERM_TEMPLATE_CREATED
+  TERM_TEMPLATE_UPDATED
+  TERM_SENT
+  TERM_SIGNED
+  TERM_CANCELLED
+  TERM_REVOKED
+  TERM_PDF_DOWNLOADED
   ANAMNESIS_VIEWED
   ANAMNESIS_LISTED
   ANAMNESIS_ENTRY_CREATED
@@ -849,22 +872,25 @@ enum AuditAction {
  * pela API (ver docs/database.md).
  */
 model AuditLog {
-  id         String      @id @default(uuid())
-  companyId  String
-  userId     String
-  action     AuditAction
+  id              String      @id @default(uuid())
+  companyId       String
+  // Nulo quando quem agiu foi o cliente pelo app (ver clientAccountId).
+  userId          String?
+  // Conta do cliente que agiu pelo app (sem relação, como clientId).
+  clientAccountId String?
+  action          AuditAction
   // Tipo e código do alvo da ação (ex.: USER e o id do usuário alterado).
-  entityType String
-  entityId   String
+  entityType      String
+  entityId        String
   // Cliente a que a ação se refere, quando houver (sem relação: o registro vale mesmo se o cliente for removido).
-  clientId   String?
-  ip         String?
+  clientId        String?
+  ip              String?
   // Antes e depois da ação, quando ela altera valores (ex.: pagamento pago editado).
-  details    Json?
-  createdAt  DateTime    @default(now())
+  details         Json?
+  createdAt       DateTime    @default(now())
 
   company Company @relation(fields: [companyId], references: [id])
-  user    User    @relation(fields: [userId], references: [id])
+  user    User?   @relation(fields: [userId], references: [id])
 
   @@index([companyId, createdAt])
   @@index([companyId, clientId])
@@ -1336,6 +1362,8 @@ enum ClientMessageKind {
   MISS_YOU
   CAMPAIGN
   TEST
+  // Novo termo para assinar; documento legal, sem interruptor.
+  TERM
 }
 
 // Aviso recebido pelo cliente: a caixa de Avisos do app. Gravado mesmo sem
@@ -1388,6 +1416,10 @@ model ClientAccount {
   // e promoções. Desligado, o aviso daquele tipo nem é gravado nem enviado.
   notifyAppointments  Boolean   @default(true)
   notifyPromotions    Boolean   @default(true)
+  // Última assinatura usada no app, cifrada (AnamnesisCryptoService): o cliente
+  // a reaproveita nos próximos termos e pode apagá-la. A forma diz como foi feita.
+  signatureImage      String?
+  signatureStyle      TermSignatureStyle?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime?
 
@@ -1926,4 +1958,175 @@ model CashOpeningBalance {
   updatedBy User    @relation(fields: [updatedById], references: [id])
 
   @@map("cash_opening_balances")
+}
+
+// Modelo de termo da empresa. Não é excluído: é inativado (isActive).
+model TermTemplate {
+  id             String    @id @default(uuid())
+  companyId      String
+  name           String
+  // Nome sem acentos e em minúsculas, mantido pela aplicação (ver normalizeForSearch):
+  // sustenta a busca e a unicidade do nome sem diferenciar maiúsculas nem acentos.
+  normalizedName String
+  description    String?
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime?
+
+  company  Company               @relation(fields: [companyId], references: [id])
+  versions TermTemplateVersion[]
+
+  @@unique([companyId, normalizedName])
+  @@index([normalizedName(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@map("term_templates")
+}
+
+// Conteúdo do modelo em um momento. Imutável: mudar título, texto, campos ou
+// itens de marcar cria a versão seguinte, para o que foi assinado não mudar.
+model TermTemplateVersion {
+  id          String   @id @default(uuid())
+  templateId  String
+  version     Int
+  title       String
+  subtitle    String?
+  // Texto do editor (JSON do TipTap), já validado pela aplicação.
+  body        Json
+  // [{ key, label, type: TEXT | DATE, required }] e [{ key, label }].
+  fields      Json
+  checkItems  Json
+  createdById String
+  createdAt   DateTime @default(now())
+
+  template  TermTemplate @relation(fields: [templateId], references: [id])
+  createdBy User         @relation(fields: [createdById], references: [id])
+
+  documents TermDocument[]
+
+  // Também barra duas edições simultâneas que gerariam o mesmo número de versão.
+  @@unique([templateId, version])
+  @@map("term_template_versions")
+}
+
+enum TermStatus {
+  AWAITING_BOTH
+  AWAITING_PROFESSIONAL
+  AWAITING_CLIENT
+  SIGNED
+  REVOKED
+  CANCELLED
+}
+
+enum TermSignerRole {
+  PROFESSIONAL
+  CLIENT
+}
+
+enum TermSignMethod {
+  PANEL
+  IN_PERSON
+  // Assinado pelo app (cliente ou profissional).
+  APP
+}
+
+// Como a assinatura foi feita; a digitada também vira PNG, o PDF não muda.
+enum TermSignatureStyle {
+  DRAWN
+  TYPED
+}
+
+// Termo enviado a um cliente. O texto preenchido é congelado no envio (nada é
+// relido do modelo ou do cadastro depois) e guardado cifrado.
+model TermDocument {
+  id                String     @id @default(uuid())
+  companyId         String
+  clientId          String
+  professionalId    String
+  templateVersionId String
+  // Une os termos enviados juntos numa mesma ação de envio.
+  batchId           String
+  status            TermStatus @default(AWAITING_BOTH)
+  title             String
+  subtitle          String?
+  // Cifrado (AES-256-GCM): JSON { body, checkItems, fieldValues,
+  // client: { name, document, birthDate }, professional: { name, registration } }.
+  content           String
+  sentById          String
+  sentAt            DateTime   @default(now())
+  // Erros seguidos na conferência do cliente (CPF e nascimento) e o bloqueio.
+  clientAttempts    Int        @default(0)
+  clientLockedUntil DateTime?
+  cancelledAt       DateTime?
+  cancelledById     String?
+  cancelReason      String?
+  revokedAt         DateTime?
+  revokedById       String?
+  revokeReason      String?
+  // Revogado pelo próprio cliente no app (então revokedById fica nulo).
+  revokedByClient   Boolean    @default(false)
+  // PDF final (imutável): hash do arquivo cifrado em disco e quando foi gerado.
+  pdfSha256         String?
+  pdfGeneratedAt    DateTime?
+  createdAt         DateTime   @default(now())
+
+  company         Company             @relation(fields: [companyId], references: [id])
+  client          People              @relation("TermClient", fields: [clientId], references: [id])
+  professional    People              @relation("TermProfessional", fields: [professionalId], references: [id])
+  templateVersion TermTemplateVersion @relation(fields: [templateVersionId], references: [id])
+  sentBy          User                @relation("TermSentBy", fields: [sentById], references: [id])
+  cancelledBy     User?               @relation("TermCancelledBy", fields: [cancelledById], references: [id])
+  revokedBy       User?               @relation("TermRevokedBy", fields: [revokedById], references: [id])
+  signatures      TermSignature[]
+
+  @@index([companyId, status])
+  @@index([clientId])
+  @@index([batchId])
+  @@map("term_documents")
+}
+
+// Uma assinatura por papel em cada termo.
+model TermSignature {
+  id           String             @id @default(uuid())
+  documentId   String
+  role         TermSignerRole
+  method       TermSignMethod
+  // Assinaturas anteriores à opção "digitada" são desenhadas.
+  style        TermSignatureStyle @default(DRAWN)
+  // PNG em data URL, cifrado.
+  image        String
+  signedAt     DateTime           @default(now())
+  ip           String?
+  userAgent    String?
+  // Usuário do painel logado no momento (na assinatura presencial do cliente também).
+  panelUserId  String?
+  checkedItems Json?
+
+  document TermDocument @relation(fields: [documentId], references: [id])
+
+  @@unique([documentId, role])
+  @@map("term_signatures")
+}
+
+enum BackgroundJobStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+}
+
+// Fila genérica de tarefas em segundo plano (ex.: gerar PDF de termo). Fica no
+// Postgres para a tarefa nascer na mesma transação do dado que a originou.
+model BackgroundJob {
+  id        String              @id @default(uuid())
+  type      String
+  payload   Json
+  status    BackgroundJobStatus @default(PENDING)
+  attempts  Int                 @default(0)
+  // Quando a tarefa pode rodar; as novas tentativas empurram essa data.
+  runAt     DateTime            @default(now())
+  lastError String?
+  createdAt DateTime            @default(now())
+  updatedAt DateTime?           @updatedAt
+
+  @@index([status, runAt])
+  @@map("background_jobs")
 }

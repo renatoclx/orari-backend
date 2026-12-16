@@ -30,6 +30,7 @@ const defaultCategories = [
   ["Impostos", "impostos"],
   ["Outros", "outros"],
 ].map(([name, normalizedName]) => ({ name, normalizedName }));
+import { CityService } from "../city/city.service";
 import { CompanyService } from "./company.service";
 import { CreateCompanyDto } from "./dto/create-company.dto";
 
@@ -56,7 +57,9 @@ describe("CompanyService", () => {
       count: vi.fn(),
       update: vi.fn(),
     },
+    address: { update: vi.fn(), create: vi.fn() },
   };
+  const cityMock = { findOne: vi.fn() };
 
   const storageMock = { save: vi.fn(), remove: vi.fn() };
 
@@ -67,6 +70,26 @@ describe("CompanyService", () => {
     subdomain: "orari",
   };
   const company = { id: COMPANY_ID, ...dto, isActive: true };
+  // O banco devolve a empresa com o endereço principal (lista de 0 ou 1).
+  const principalRow = {
+    id: "addr-1",
+    type: "MAIN",
+    cep: "50030230",
+    street: "Rua da Aurora",
+    neighborhood: null,
+    number: "100",
+    complement: null,
+    city: { id: "city-1", name: "Recife", state: { acronym: "PE" } },
+  };
+  const withAddresses = (addresses: unknown[]) => ({ ...company, addresses });
+  const newAddress = {
+    cep: "01310100",
+    street: "Av. Paulista",
+    number: "1000",
+    neighborhood: "Bela Vista",
+    complement: "Sala 3",
+    cityId: "city-2",
+  };
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -76,6 +99,7 @@ describe("CompanyService", () => {
         CompanyService,
         { provide: PrismaService, useValue: prismaMock },
         { provide: LocalFileStorage, useValue: storageMock },
+        { provide: CityService, useValue: cityMock },
       ],
     }).compile();
 
@@ -205,7 +229,7 @@ describe("CompanyService", () => {
   describe("findOne", () => {
     it("SUPER_ADMIN consulta qualquer empresa, inclusive inativa", async () => {
       prismaMock.company.findUnique.mockResolvedValue({
-        ...company,
+        ...withAddresses([]),
         id: OTHER_COMPANY_ID,
         isActive: false,
       });
@@ -223,11 +247,33 @@ describe("CompanyService", () => {
     });
 
     it("demais tipos consultam a própria empresa", async () => {
-      prismaMock.company.findUnique.mockResolvedValue(company);
+      prismaMock.company.findUnique.mockResolvedValue(withAddresses([]));
 
       await expect(
         companyService.findOne(COMPANY_ID, adminUser),
-      ).resolves.toEqual(company);
+      ).resolves.toEqual({ ...company, address: null });
+    });
+
+    it("devolve o endereço principal da empresa", async () => {
+      prismaMock.company.findUnique.mockResolvedValue(
+        withAddresses([principalRow]),
+      );
+
+      const result = await companyService.findOne(COMPANY_ID, adminUser);
+
+      expect(result).toMatchObject({ address: principalRow });
+      expect(result).not.toHaveProperty("addresses");
+      expect(prismaMock.company.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: COMPANY_ID },
+          include: {
+            addresses: expect.objectContaining({
+              where: { isPrincipal: true, deletedAt: null },
+              take: 1,
+            }) as unknown,
+          },
+        }),
+      );
     });
   });
 
@@ -323,7 +369,7 @@ describe("CompanyService", () => {
   describe("a própria empresa (nome fantasia)", () => {
     beforeEach(() => {
       prismaMock.company.findUnique.mockResolvedValue({
-        ...company,
+        ...withAddresses([]),
         fantasyName: "Bem Estar",
       });
       prismaMock.company.update.mockResolvedValue(company);
@@ -360,6 +406,99 @@ describe("CompanyService", () => {
       await expect(
         companyService.updateOwn(COMPANY_ID, { fantasyName: "X" }),
       ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    describe("endereço", () => {
+      it("sem address no corpo, não mexe em endereço", async () => {
+        await companyService.updateOwn(COMPANY_ID, { fantasyName: "Novo" });
+
+        expect(prismaMock.address.create).not.toHaveBeenCalled();
+        expect(prismaMock.address.update).not.toHaveBeenCalled();
+      });
+
+      it("cria o principal (MAIN) quando a empresa ainda não tem", async () => {
+        await companyService.updateOwn(COMPANY_ID, { address: newAddress });
+
+        expect(cityMock.findOne).toHaveBeenCalledWith("city-2");
+        expect(prismaMock.address.create).toHaveBeenCalledWith({
+          data: {
+            ...newAddress,
+            type: "MAIN",
+            isPrincipal: true,
+            companyId: COMPANY_ID,
+          },
+        });
+        expect(prismaMock.address.update).not.toHaveBeenCalled();
+        // Só o endereço mudou: o nome fantasia não é regravado.
+        expect(prismaMock.company.update).not.toHaveBeenCalled();
+      });
+
+      it("atualiza o principal existente e limpa o que não veio", async () => {
+        prismaMock.company.findUnique.mockResolvedValue(
+          withAddresses([principalRow]),
+        );
+        const { neighborhood: _n, complement: _c, ...required } = newAddress;
+        void _n;
+        void _c;
+
+        await companyService.updateOwn(COMPANY_ID, { address: required });
+
+        expect(prismaMock.address.update).toHaveBeenCalledWith({
+          where: { id: "addr-1" },
+          data: {
+            ...required,
+            neighborhood: null,
+            complement: null,
+            updatedAt: anyDate,
+          },
+        });
+        expect(prismaMock.address.create).not.toHaveBeenCalled();
+      });
+
+      it("null remove (soft delete) o principal", async () => {
+        prismaMock.company.findUnique.mockResolvedValue(
+          withAddresses([principalRow]),
+        );
+
+        await companyService.updateOwn(COMPANY_ID, { address: null });
+
+        expect(prismaMock.address.update).toHaveBeenCalledWith({
+          where: { id: "addr-1" },
+          data: { deletedAt: anyDate, updatedAt: anyDate },
+        });
+        expect(cityMock.findOne).not.toHaveBeenCalled();
+      });
+
+      it("null sem endereço cadastrado não faz nada", async () => {
+        await companyService.updateOwn(COMPANY_ID, { address: null });
+
+        expect(prismaMock.address.update).not.toHaveBeenCalled();
+      });
+
+      it("cidade inexistente: 404 e nada é gravado", async () => {
+        cityMock.findOne.mockRejectedValueOnce(
+          new NotFoundException("Cidade não encontrada"),
+        );
+
+        await expect(
+          companyService.updateOwn(COMPANY_ID, {
+            fantasyName: "Novo",
+            address: newAddress,
+          }),
+        ).rejects.toBeInstanceOf(NotFoundException);
+        expect(prismaMock.address.create).not.toHaveBeenCalled();
+        expect(prismaMock.company.update).not.toHaveBeenCalled();
+      });
+
+      it("nome e endereço juntos: grava os dois e devolve a empresa relida", async () => {
+        await companyService.updateOwn(COMPANY_ID, {
+          fantasyName: "Novo",
+          address: newAddress,
+        });
+
+        expect(prismaMock.address.create).toHaveBeenCalledTimes(1);
+        expect(prismaMock.company.update).toHaveBeenCalledTimes(1);
+      });
     });
   });
 

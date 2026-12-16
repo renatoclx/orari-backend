@@ -35,6 +35,7 @@ import { PortalAuthGuard } from "./portal-auth.guard";
 import { PortalAuthService, type PortalAccount } from "./portal-auth.service";
 import { PortalPlaceService } from "./portal-place.service";
 import { PortalProfileService } from "./portal-profile.service";
+import { TermClientAppService } from "../term/term-client-app.service";
 
 // Foto da conta: o mesmo limite da foto das pessoas (o app reduz antes de enviar).
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
@@ -50,6 +51,7 @@ export class PortalAccountController {
     private readonly portalAuthService: PortalAuthService,
     private readonly portalPlaceService: PortalPlaceService,
     private readonly portalProfileService: PortalProfileService,
+    private readonly termClientAppService: TermClientAppService,
   ) {}
 
   @Post("register")
@@ -85,10 +87,15 @@ export class PortalAccountController {
   @ApiOperation({
     summary: "A conta entrada e os estabelecimentos dela",
     description:
-      "`places` traz só os estabelecimentos com o portal aberto, em ordem alfabética, cada um com `slug`, nome, logo e fuso.",
+      "`places` traz só os estabelecimentos com o portal aberto, em ordem alfabética, cada um com `slug`, nome, logo e fuso. `pendingTerms` é o número de termos esperando a assinatura da conta (só locais com termos).",
   })
-  me(@CurrentAccount() account: PortalAccount) {
-    return this.portalAuthService.me(account);
+  async me(@CurrentAccount() account: PortalAccount) {
+    const [me, pendingTerms] = await Promise.all([
+      this.portalAuthService.me(account),
+      // Fica fora do PortalAuthService para ele não depender do módulo de termos.
+      this.termClientAppService.pendingCount(account.accountId),
+    ]);
+    return { ...me, pendingTerms };
   }
 
   @Get("appointments")

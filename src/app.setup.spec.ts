@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Req } from "@nestjs/common";
+import { Body, Controller, Get, Param, Post, Req } from "@nestjs/common";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +16,7 @@ const PHOTO = "/uploads/people/3f2b8c1e-1d2a-4b5c-9e8f-0a1b2c3d4e5f.jpg";
 const LOGO = "/uploads/companies/3f2b8c1e-1d2a-4b5c-9e8f-0a1b2c3d4e5f.png";
 const ANAMNESIS_IMAGE =
   "/uploads/anamnesis/3f2b8c1e-1d2a-4b5c-9e8f-0a1b2c3d4e5f.bin";
+const TERM_PDF = "/uploads/terms/3f2b8c1e-1d2a-4b5c-9e8f-0a1b2c3d4e5f.pdf.bin";
 
 // Rota mínima: devolve o IP que a API enxerga, para testar o trust proxy.
 @Controller()
@@ -32,6 +33,12 @@ class ProbeController {
       code,
       clientVersion: "test",
     });
+  }
+
+  // Devolve o tamanho do texto recebido, para testar o limite do corpo.
+  @Post("echo")
+  echo(@Body() body: { text: string }) {
+    return { length: body.text.length };
   }
 
   // Uma resposta com foto, como as da API.
@@ -144,6 +151,21 @@ describe("configureApp", () => {
     });
   });
 
+  describe("corpo JSON", () => {
+    it("aceita ~273 KB (assinatura de 200 KB) e recusa acima de 300 KB (413)", async () => {
+      const http = await start();
+
+      await http
+        .post("/echo")
+        .send({ text: "a".repeat(273 * 1024) })
+        .expect(201);
+      await http
+        .post("/echo")
+        .send({ text: "a".repeat(310 * 1024) })
+        .expect(413);
+    });
+  });
+
   describe("trust proxy", () => {
     const forwarded = "203.0.113.7";
 
@@ -176,7 +198,7 @@ describe("configureApp", () => {
     const startWithFiles = async () => {
       root = await mkdtemp(join(tmpdir(), "orari-gate-"));
       process.env.UPLOADS_DIR = root;
-      for (const path of [PHOTO, LOGO, ANAMNESIS_IMAGE]) {
+      for (const path of [PHOTO, LOGO, ANAMNESIS_IMAGE, TERM_PDF]) {
         const file = join(root, path.replace("/uploads/", ""));
         await mkdir(join(file, ".."), { recursive: true });
         await writeFile(file, "img");
@@ -222,6 +244,13 @@ describe("configureApp", () => {
 
       await http.get(ANAMNESIS_IMAGE).expect(403);
       await http.get(signUploadPath(ANAMNESIS_IMAGE, JWT_SECRET)).expect(403);
+    });
+
+    it("nunca entrega os PDFs dos termos, nem com assinatura (403)", async () => {
+      const http = await startWithFiles();
+
+      await http.get(TERM_PDF).expect(403);
+      await http.get(signUploadPath(TERM_PDF, JWT_SECRET)).expect(403);
     });
 
     it("serve a logo sem assinatura", async () => {

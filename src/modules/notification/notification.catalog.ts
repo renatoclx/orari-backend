@@ -14,6 +14,8 @@ export const NOTIFICATION_CATEGORIES: readonly NotificationCategory[] = [
   "REMINDER",
   "DAILY_SUMMARY",
   "PENDING_SUMMARY",
+  // Termo para assinar: chega a todo tipo de usuário.
+  "TERM",
 ];
 
 export const DEFAULT_PUSH = true;

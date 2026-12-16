@@ -22,6 +22,8 @@ import {
 } from "../company-access/access-catalog";
 import { isUniqueConstraintViolation } from "../../prisma/prisma-errors";
 import { PrismaService } from "../../prisma/prisma.service";
+import { CityService } from "../city/city.service";
+import { CompanyAddressDto } from "./dto/company-address.dto";
 import { CreateCompanyDto } from "./dto/create-company.dto";
 import {
   FindCompaniesQueryDto,
@@ -54,11 +56,40 @@ const COMPANY_ORDER: Record<
   status: (dir) => [activeFlagFirst(dir), { corporateReason: "asc" }],
 };
 
+// Endereço principal da empresa, no mesmo formato do endereço principal das pessoas.
+const principalAddressSelect = {
+  id: true,
+  type: true,
+  cep: true,
+  street: true,
+  neighborhood: true,
+  number: true,
+  complement: true,
+  city: {
+    select: { id: true, name: true, state: { select: { acronym: true } } },
+  },
+} satisfies Prisma.AddressSelect;
+
+const principalAddressInclude = {
+  addresses: {
+    where: { isPrincipal: true, deletedAt: null },
+    select: principalAddressSelect,
+    take: 1,
+  },
+} satisfies Prisma.CompanyInclude;
+
+type CompanyWithAddress = Company & {
+  address: Prisma.AddressGetPayload<{
+    select: typeof principalAddressSelect;
+  }> | null;
+};
+
 @Injectable()
 export class CompanyService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: LocalFileStorage,
+    private readonly cityService: CityService,
   ) {}
 
   async create(dto: CreateCompanyDto): Promise<Company> {
@@ -122,12 +153,15 @@ export class CompanyService {
    * Busca uma empresa visível ao usuário. Para quem não é SUPER_ADMIN, outra
    * empresa responde 404 (e não 403) para não revelar que o id existe.
    */
-  async findOne(id: string, currentUser: AuthenticatedUser): Promise<Company> {
+  async findOne(
+    id: string,
+    currentUser: AuthenticatedUser,
+  ): Promise<CompanyWithAddress> {
     if (!isSuperAdmin(currentUser) && id !== currentUser.companyId) {
       throw new NotFoundException("Empresa não encontrada");
     }
 
-    return this.findById(id);
+    return this.findWithAddress(id);
   }
 
   /**
@@ -195,20 +229,78 @@ export class CompanyService {
 
   /**
    * O administrador altera a própria empresa, identificada pelo token (nunca
-   * pela URL): só o nome fantasia. Sem o campo, nada é alterado.
+   * pela URL): nome fantasia e endereço principal. O que não vier no corpo não
+   * é alterado.
    */
   async updateOwn(
     companyId: string,
     dto: UpdateOwnCompanyDto,
-  ): Promise<Company> {
-    const company = await this.findById(companyId);
-    if (dto.fantasyName === undefined) {
+  ): Promise<CompanyWithAddress> {
+    const company = await this.findWithAddress(companyId);
+    if (dto.fantasyName === undefined && dto.address === undefined) {
       return company;
     }
 
-    return this.prisma.company.update({
-      where: { id: companyId },
-      data: { fantasyName: dto.fantasyName, updatedAt: new Date() },
+    // A cidade é conferida antes de qualquer gravação: erro não deixa o
+    // nome alterado e o endereço não.
+    if (dto.address) {
+      await this.cityService.findOne(dto.address.cityId);
+    }
+    if (dto.fantasyName !== undefined) {
+      await this.prisma.company.update({
+        where: { id: companyId },
+        data: { fantasyName: dto.fantasyName, updatedAt: new Date() },
+      });
+    }
+    if (dto.address !== undefined) {
+      await this.writePrincipalAddress(
+        companyId,
+        company.address?.id,
+        dto.address,
+      );
+    }
+
+    return this.findWithAddress(companyId);
+  }
+
+  /**
+   * Cria, atualiza ou remove o endereço principal. Atualiza o registro que já
+   * existe (em vez de recriar) para manter um só principal por empresa, regra
+   * garantida também pelo índice único parcial do banco.
+   */
+  private async writePrincipalAddress(
+    companyId: string,
+    currentId: string | undefined,
+    address: CompanyAddressDto | null,
+  ): Promise<void> {
+    const now = new Date();
+    if (address === null) {
+      // Remoção lógica; os termos já emitidos guardam o texto congelado.
+      if (currentId) {
+        await this.prisma.address.update({
+          where: { id: currentId },
+          data: { deletedAt: now, updatedAt: now },
+        });
+      }
+      return;
+    }
+
+    if (currentId) {
+      await this.prisma.address.update({
+        where: { id: currentId },
+        // Campo opcional que não veio é limpo: o formulário envia o estado todo.
+        data: {
+          ...address,
+          neighborhood: address.neighborhood ?? null,
+          complement: address.complement ?? null,
+          updatedAt: now,
+        },
+      });
+      return;
+    }
+
+    await this.prisma.address.create({
+      data: { ...address, type: "MAIN", isPrincipal: true, companyId },
     });
   }
 
@@ -259,6 +351,21 @@ export class CompanyService {
     if (logoUrl?.startsWith(LOGO_PUBLIC_PREFIX)) {
       await this.storage.remove(logoUrl);
     }
+  }
+
+  // Empresa com o endereço principal exposto como "address" (null se não houver).
+  private async findWithAddress(id: string): Promise<CompanyWithAddress> {
+    const found = await this.prisma.company.findUnique({
+      where: { id },
+      include: principalAddressInclude,
+    });
+
+    if (!found) {
+      throw new NotFoundException("Empresa não encontrada");
+    }
+
+    const { addresses, ...company } = found;
+    return { ...company, address: addresses[0] ?? null };
   }
 
   private async findById(id: string): Promise<Company> {
