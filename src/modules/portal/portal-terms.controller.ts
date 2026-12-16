@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   Headers,
@@ -18,6 +19,7 @@ import {
   SignInPersonDto,
   VerifyIdentityDto,
 } from "../term/dto/sign-in-person.dto";
+import { ClientSignatureService } from "../term/client-signature.service";
 import { TermClientAppService } from "../term/term-client-app.service";
 import { CurrentAccount } from "./current-account.decorator";
 import { PortalAuthGuard } from "./portal-auth.guard";
@@ -30,7 +32,10 @@ import type { PortalAccount } from "./portal-auth.service";
 @UseGuards(PortalAuthGuard)
 @Controller("portal-account/terms")
 export class PortalTermsController {
-  constructor(private readonly terms: TermClientAppService) {}
+  constructor(
+    private readonly terms: TermClientAppService,
+    private readonly signature: ClientSignatureService,
+  ) {}
 
   @Get()
   @ApiOperation({
@@ -40,6 +45,24 @@ export class PortalTermsController {
   })
   list(@CurrentAccount() account: PortalAccount) {
     return this.terms.list(account.accountId);
+  }
+
+  // Assinatura guardada da conta (a última usada no app). Antes de :id para
+  // não ser lida como id. Dado pessoal: sem cache.
+  @Get("my-signature")
+  @Header("Cache-Control", "no-store")
+  @ApiOperation({
+    summary: "Assinatura guardada da conta ({ image, style }, nulos se não há)",
+  })
+  mySignature(@CurrentAccount() account: PortalAccount) {
+    return this.signature.get(account.accountId);
+  }
+
+  @Delete("my-signature")
+  @HttpCode(204)
+  @ApiOperation({ summary: "Apaga a assinatura guardada da conta" })
+  async removeMySignature(@CurrentAccount() account: PortalAccount) {
+    await this.signature.remove(account.accountId);
   }
 
   // Documento com dado de saúde: sem cache; nome genérico. Antes de :id para

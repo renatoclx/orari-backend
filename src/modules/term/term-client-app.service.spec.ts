@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrismaService } from "../../prisma/prisma.service";
 import type { CompanyAccessService } from "../company-access/company-access.service";
 import type { TermAppService } from "./term-app.service";
+import { ClientSignatureService } from "./client-signature.service";
 import { TermClientAppService } from "./term-client-app.service";
 import type { TermDocumentService } from "./term-document.service";
 import type { TermPdfService } from "./term-pdf.service";
@@ -31,6 +32,7 @@ describe("TermClientAppService", () => {
   const signMock = { verifyIdentity: vi.fn(), signClient: vi.fn() };
   const documentMock = { revokeByClient: vi.fn() };
   const pdfMock = { downloadForAccount: vi.fn() };
+  const signatureMock = { remember: vi.fn() };
   const service = new TermClientAppService(
     prismaMock as unknown as PrismaService,
     accessMock as unknown as CompanyAccessService,
@@ -38,6 +40,7 @@ describe("TermClientAppService", () => {
     signMock as unknown as TermSignService,
     documentMock as unknown as TermDocumentService,
     pdfMock as unknown as TermPdfService,
+    signatureMock as unknown as ClientSignatureService,
   );
 
   beforeEach(() => {
@@ -255,6 +258,40 @@ describe("TermClientAppService", () => {
         "UA",
       );
       expect(result).toEqual(expect.objectContaining({ id: "t1" }));
+    });
+
+    it("guarda na conta a assinatura usada, para os próximos termos", async () => {
+      signMock.signClient.mockResolvedValue("SIGNED");
+      const dto = {
+        image: "data:image/png;base64,AA",
+        style: "TYPED",
+      } as never;
+
+      await service.sign(ACCOUNT, "t1", dto);
+
+      expect(signatureMock.remember).toHaveBeenCalledWith(
+        ACCOUNT,
+        "data:image/png;base64,AA",
+        "TYPED",
+      );
+    });
+
+    it("assinatura recusada não é guardada", async () => {
+      signMock.signClient.mockRejectedValue(new Error("recusada"));
+      const dto = { image: "data:image/png;base64,AA" } as never;
+
+      await expect(service.sign(ACCOUNT, "t1", dto)).rejects.toThrow();
+      expect(signatureMock.remember).not.toHaveBeenCalled();
+    });
+
+    it("falha ao guardar não desfaz o termo assinado", async () => {
+      signMock.signClient.mockResolvedValue("SIGNED");
+      signatureMock.remember.mockRejectedValue(new Error("banco"));
+      const dto = { image: "data:image/png;base64,AA" } as never;
+
+      await expect(service.sign(ACCOUNT, "t1", dto)).resolves.toEqual(
+        expect.objectContaining({ id: "t1" }),
+      );
     });
 
     it("revoga pela conta e devolve o detalhe", async () => {

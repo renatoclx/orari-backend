@@ -6,6 +6,7 @@ import { NotificationDispatcherModule } from "../notification/notification-dispa
 import { PeopleModule } from "../people/people.module";
 import { ClientNotifierModule } from "../portal/client-notifier.module";
 import { MySignatureController } from "./my-signature.controller";
+import { ClientSignatureService } from "./client-signature.service";
 import { MySignatureService } from "./my-signature.service";
 import { TermAppService } from "./term-app.service";
 import { TermClientAppService } from "./term-client-app.service";
@@ -40,6 +41,7 @@ import { TermTemplateService } from "./term-template.service";
     TermSignService,
     TermDocumentService,
     MySignatureService,
+    ClientSignatureService,
     TermFileStorage,
     TermPdfService,
     TermNotifyService,
@@ -52,6 +54,7 @@ import { TermTemplateService } from "./term-template.service";
     TermAppService,
     TermClientAppService,
     MySignatureService,
+    ClientSignatureService,
   ],
 })
 export class TermModule {}

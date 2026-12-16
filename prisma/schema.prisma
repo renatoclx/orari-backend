@@ -1416,6 +1416,10 @@ model ClientAccount {
   // e promoções. Desligado, o aviso daquele tipo nem é gravado nem enviado.
   notifyAppointments  Boolean   @default(true)
   notifyPromotions    Boolean   @default(true)
+  // Última assinatura usada no app, cifrada (AnamnesisCryptoService): o cliente
+  // a reaproveita nos próximos termos e pode apagá-la. A forma diz como foi feita.
+  signatureImage      String?
+  signatureStyle      TermSignatureStyle?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime?
 

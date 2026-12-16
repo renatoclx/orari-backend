@@ -1,8 +1,9 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import type { Prisma } from "../../../generated/prisma/client";
 import { PeopleType, TermStatus } from "../../../generated/prisma/enums";
 import { PrismaService } from "../../prisma/prisma.service";
 import { CompanyAccessService } from "../company-access/company-access.service";
+import { ClientSignatureService } from "./client-signature.service";
 import { SignInPersonDto, VerifyIdentityDto } from "./dto/sign-in-person.dto";
 import {
   TermAppService,
@@ -47,7 +48,10 @@ export class TermClientAppService {
     private readonly signService: TermSignService,
     private readonly documentService: TermDocumentService,
     private readonly pdfService: TermPdfService,
+    private readonly signatureService: ClientSignatureService,
   ) {}
+
+  private readonly logger = new Logger(TermClientAppService.name);
 
   async list(
     accountId: string,
@@ -103,6 +107,16 @@ export class TermClientAppService {
   ): Promise<ClientTermDetail> {
     const { actor } = await this.owned(accountId, id);
     await this.signService.signClient(id, dto, actor, "APP", ip, userAgent);
+    // Guarda a assinatura usada para o "Usar a mesma assinatura" dos próximos
+    // termos. O termo já está assinado: falhar aqui não pode desfazê-lo.
+    try {
+      await this.signatureService.remember(accountId, dto.image, dto.style);
+    } catch (error) {
+      this.logger.error(
+        `Não foi possível guardar a assinatura da conta ${accountId}`,
+        error instanceof Error ? error.stack : undefined,
+      );
+    }
     return this.findOne(accountId, id);
   }
 
