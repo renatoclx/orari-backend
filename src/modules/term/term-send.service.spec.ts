@@ -408,7 +408,7 @@ describe("TermSendService", () => {
     it("modelo inativo, inexistente ou de outra empresa: 404", async () => {
       prismaMock.termTemplate.findMany.mockResolvedValue([templates[0]]);
       await expect(service.send(dto, adminUser)).rejects.toThrow(
-        new NotFoundException("Modelo de termo não encontrado"),
+        new NotFoundException("Modelo de documento não encontrado"),
       );
       expect(prismaMock.termTemplate.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -570,7 +570,7 @@ describe("TermSendService", () => {
     it("id inválido, inativo ou de outra empresa: 404", async () => {
       prismaMock.termTemplate.findMany.mockResolvedValue([templates[0]]);
       await expect(service.mergedFields([T1, T2], adminUser)).rejects.toThrow(
-        new NotFoundException("Modelo de termo não encontrado"),
+        new NotFoundException("Modelo de documento não encontrado"),
       );
     });
   });

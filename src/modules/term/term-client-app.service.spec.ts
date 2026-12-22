@@ -185,11 +185,11 @@ describe("TermClientAppService", () => {
 
     it("termo de outra conta ou de local sem terms: 404", async () => {
       appMock.findOneFull.mockRejectedValue(
-        new NotFoundException("Termo não encontrado"),
+        new NotFoundException("Documento não encontrado"),
       );
 
       await expect(service.findOne(ACCOUNT, "outro")).rejects.toThrow(
-        new NotFoundException("Termo não encontrado"),
+        new NotFoundException("Documento não encontrado"),
       );
     });
   });

@@ -34,7 +34,7 @@ describe("afterSignature", () => {
   ] as const)("%s + %s: 409", (status, role) => {
     expect(() => afterSignature(status, role)).toThrow(ConflictException);
     expect(() => afterSignature(status, role)).toThrow(
-      "Este termo não aceita mais esta assinatura",
+      "Este documento não aceita mais esta assinatura",
     );
   });
 });

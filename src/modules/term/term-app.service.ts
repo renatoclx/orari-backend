@@ -8,7 +8,7 @@ import type { TermDoc } from "./term-content-rules";
 import { clientCheckedOf, readFrozenContent } from "./term-frozen-content";
 import { TermSignService } from "./term-sign.service";
 
-const NOT_FOUND = "Termo não encontrado";
+const NOT_FOUND = "Documento não encontrado";
 
 // Termos que ainda esperam a assinatura do profissional.
 export const PENDING_FOR_PROFESSIONAL: TermStatus[] = [

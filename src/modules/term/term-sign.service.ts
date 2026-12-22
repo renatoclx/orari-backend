@@ -27,7 +27,7 @@ import type { TermSignatureStyleValue } from "./dto/term-signature-style";
 import { validateSignatureImage } from "./term-signature-image";
 import { afterSignature } from "./term-status";
 
-const NOT_FOUND = "Termo não encontrado";
+const NOT_FOUND = "Documento não encontrado";
 const LOCKED =
   "Muitas tentativas erradas. Aguarde 15 minutos para tentar de novo.";
 const MAX_ATTEMPTS = 3;
@@ -101,7 +101,7 @@ export class TermSignService {
     });
     if (!account?.peopleId || account.peopleId !== document.professionalId) {
       throw new ForbiddenException(
-        "Só o profissional responsável assina este termo",
+        "Só o profissional responsável assina este documento",
       );
     }
 
@@ -299,7 +299,7 @@ export class TermSignService {
   private checkedKeys(items: { key: string }[], checked: string[]): string[] {
     const known = new Set(items.map((item) => item.key));
     if (checked.some((key) => !known.has(key))) {
-      throw new BadRequestException("Item marcado não existe neste termo");
+      throw new BadRequestException("Item marcado não existe neste documento");
     }
     const chosen = new Set(checked);
     return items.map((item) => item.key).filter((key) => chosen.has(key));
@@ -394,7 +394,9 @@ export class TermSignService {
       data: { status: retry },
     });
     if (second.count === 0) {
-      throw new ConflictException("Este termo não aceita mais esta assinatura");
+      throw new ConflictException(
+        "Este documento não aceita mais esta assinatura",
+      );
     }
     return retry;
   }

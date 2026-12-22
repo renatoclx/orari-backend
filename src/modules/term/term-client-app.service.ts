@@ -15,7 +15,7 @@ import { TermPdfService } from "./term-pdf.service";
 import { TermSignService, type TermActor } from "./term-sign.service";
 import { canRevoke } from "./term-status";
 
-const NOT_FOUND = "Termo não encontrado";
+const NOT_FOUND = "Documento não encontrado";
 
 // O cliente ainda precisa assinar.
 const TO_SIGN: TermStatus[] = [

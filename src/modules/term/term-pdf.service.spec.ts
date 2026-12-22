@@ -263,7 +263,7 @@ describe("TermPdfService", () => {
       });
 
       await expect(service.download(DOCUMENT_ID, adminUser)).rejects.toThrow(
-        new ConflictException("Este termo ainda não foi assinado"),
+        new ConflictException("Este documento ainda não foi assinado"),
       );
       expect(fileMock.read).not.toHaveBeenCalled();
     });
@@ -277,7 +277,7 @@ describe("TermPdfService", () => {
       });
 
       await expect(service.download(DOCUMENT_ID, adminUser)).rejects.toThrow(
-        new ConflictException("Este termo ainda não foi assinado"),
+        new ConflictException("Este documento ainda não foi assinado"),
       );
     });
 
@@ -413,7 +413,7 @@ describe("TermPdfService", () => {
         await expect(
           service.downloadForAccount(DOCUMENT_ID, ctx),
         ).rejects.toThrow(
-          new ConflictException("Este termo ainda não foi assinado"),
+          new ConflictException("Este documento ainda não foi assinado"),
         );
       });
     });
@@ -609,7 +609,9 @@ describe("TermPdfService", () => {
 
       await expect(
         service.downloadRevocation(DOCUMENT_ID, adminUser),
-      ).rejects.toThrow(new ConflictException("Este termo não foi revogado"));
+      ).rejects.toThrow(
+        new ConflictException("Este documento não foi revogado"),
+      );
       expect(auditMock.record).not.toHaveBeenCalled();
     });
 

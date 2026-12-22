@@ -89,7 +89,7 @@ export class AnamnesisController {
 
     return new StreamableFile(pdf, {
       type: "application/pdf",
-      disposition: `inline; filename="ficha-anamnese-${day}.pdf"`,
+      disposition: `inline; filename="ficha-atendimento-${day}.pdf"`,
     });
   }
 

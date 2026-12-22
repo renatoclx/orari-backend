@@ -80,7 +80,7 @@ export class TermNotifyService implements OnModuleInit {
           accountId,
           companyId,
           kind: ClientMessageKind.TERM,
-          title: "Novo termo para assinar",
+          title: "Novo documento para assinar",
           body: `${place} enviou "${document.title}".`,
           url,
         });
@@ -120,14 +120,14 @@ export class TermNotifyService implements OnModuleInit {
         companyId,
         userIds: ids,
         category: NotificationCategory.TERM,
-        title: "Termo para assinar",
+        title: "Documento para assinar",
         body: `"${document.title}" de ${client.name}.`,
         url: group.url,
         dedupeKey: `term:${document.id}`,
         // A tela bloqueada é pública: o push não leva o nome do cliente.
         push: {
-          title: "Termo para assinar",
-          body: "Você tem um termo para assinar.",
+          title: "Documento para assinar",
+          body: "Você tem um documento para assinar.",
         },
       });
     }

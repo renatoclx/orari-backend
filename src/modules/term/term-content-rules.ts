@@ -47,7 +47,7 @@ const ALLOWED_CHILDREN: Record<string, string[]> = {
 const REQUIRES_CONTENT = ["doc", "bulletList", "orderedList", "listItem"];
 
 const invalid = () =>
-  new BadRequestException("O texto do termo está em um formato inválido");
+  new BadRequestException("O texto do documento está em um formato inválido");
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -180,11 +180,11 @@ export function validateTermBody(body: unknown): TermDoc {
     throw invalid();
   }
   if (size > MAX_JSON_LENGTH) {
-    throw new BadRequestException("O texto do termo é grande demais");
+    throw new BadRequestException("O texto do documento é grande demais");
   }
   validateNode(body, 1);
   if (!hasVisibleContent(body)) {
-    throw new BadRequestException("O texto do termo está vazio");
+    throw new BadRequestException("O texto do documento está vazio");
   }
   return body as unknown as TermDoc;
 }

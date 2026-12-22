@@ -31,7 +31,7 @@ export function afterSignature(
     return "SIGNED";
   }
   if (status === "AWAITING_CLIENT" && role === "CLIENT") return "SIGNED";
-  throw new ConflictException("Este termo não aceita mais esta assinatura");
+  throw new ConflictException("Este documento não aceita mais esta assinatura");
 }
 
 /** Só termo ainda sem as duas assinaturas pode ser cancelado. */

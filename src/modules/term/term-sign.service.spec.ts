@@ -189,7 +189,9 @@ describe("TermSignService.signAsProfessional", () => {
   it("usuário que não é o profissional do termo (secretária): 403", async () => {
     tx.user.findUnique.mockResolvedValue({ peopleId: "outro" });
     await expect(sign()).rejects.toThrow(
-      new ForbiddenException("Só o profissional responsável assina este termo"),
+      new ForbiddenException(
+        "Só o profissional responsável assina este documento",
+      ),
     );
     tx.user.findUnique.mockResolvedValue({ peopleId: null });
     await expect(sign()).rejects.toBeInstanceOf(ForbiddenException);
@@ -231,7 +233,7 @@ describe("TermSignService.signAsProfessional", () => {
     tx.termDocument.updateMany.mockResolvedValue({ count: 0 });
     tx.termDocument.findUnique.mockResolvedValue({ status: "AWAITING_BOTH" });
     await expect(sign()).rejects.toThrow(
-      new ConflictException("Este termo não aceita mais esta assinatura"),
+      new ConflictException("Este documento não aceita mais esta assinatura"),
     );
     expect(tx.termDocument.updateMany).toHaveBeenCalledTimes(2);
     expect(tx.termSignature.create).not.toHaveBeenCalled();
@@ -554,7 +556,7 @@ describe("TermSignService.signClient", () => {
 
   it("item marcado que não existe no termo: 400 sem assinar", async () => {
     await expect(sign({ checkedItems: ["imagem", "outro"] })).rejects.toThrow(
-      new BadRequestException("Item marcado não existe neste termo"),
+      new BadRequestException("Item marcado não existe neste documento"),
     );
     expect(tx.termSignature.create).not.toHaveBeenCalled();
   });
@@ -589,7 +591,7 @@ describe("TermSignService.signClient", () => {
   it("termo de outra empresa: 404", async () => {
     prismaMock.termDocument.findFirst.mockResolvedValue(null);
     await expect(sign()).rejects.toThrow(
-      new NotFoundException("Termo não encontrado"),
+      new NotFoundException("Documento não encontrado"),
     );
   });
 

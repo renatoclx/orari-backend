@@ -17,10 +17,10 @@ const LABELS: Record<string, string> = {
   services: "Serviços",
   contracts: "Contratações",
   tabs: "Comandas",
-  anamnesis: "Fichas de anamnese",
+  anamnesis: "Fichas de atendimento",
   "class-groups": "Turmas",
-  terms: "Termos",
-  "term-templates": "Modelos de termo",
+  terms: "Documentos a assinar",
+  "term-templates": "Modelos de documento",
 };
 
 const label = (key: string) => LABELS[key] ?? key;
