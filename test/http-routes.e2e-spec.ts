@@ -557,6 +557,11 @@ describe("Rotas HTTP", () => {
       // Auditoria: só o ADMIN; o SUPER_ADMIN não lê dados de saúde de outras empresas.
       ["GET /audit-logs", ["ADMIN"]],
       ["POST /club-subscriptions/appointments/:id/return-credit", ["ADMIN"]],
+      ["GET /club-overview", ["ADMIN"]],
+      ["GET /club-overview/away", ["ADMIN"]],
+      ["GET /club-subscriptions/client/:id", ["ADMIN"]],
+      ["GET /club-subscriptions/client/:id/visits", ["ADMIN"]],
+      ["GET /club-subscriptions/client/:id/payments", ["ADMIN"]],
       // Modelos de anamnese: escrita só do ADMIN. A leitura não usa @Roles: o
       // service confere o acesso (ADMIN ou profissional vinculado).
       ["POST /anamnesis-templates", ["ADMIN"]],
