@@ -19,6 +19,7 @@
 | timezone        | Fuso horário da empresa (identificador IANA) |
 | logoUrl         | caminho da logomarca da empresa (opcional)   |
 | subdomain       | Subdomínio da empresa                        |
+| segment         | Segmento: Essential, Barber, Salon, Clinical |
 
 ### Relacionamentos
 

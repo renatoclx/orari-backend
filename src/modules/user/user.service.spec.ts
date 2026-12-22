@@ -150,6 +150,7 @@ describe("UserService", () => {
               fantasyName: true,
               timezone: true,
               logoUrl: true,
+              segment: true,
             },
           },
         },

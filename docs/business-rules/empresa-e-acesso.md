@@ -6,7 +6,7 @@
 
 Há três tipos, e só eles (o antigo `USER` deixou de existir; a migração `remove_user_type` apagou os que havia):
 
-- **SUPER_ADMIN**: o administrador da plataforma (o Orari). **Existe um só**, criado pelo seed. Cadastra, edita, inativa e reativa empresas, define o plano de cada uma (acessos e limites) e gerencia usuários de qualquer empresa ativa.
+- **SUPER_ADMIN**: o administrador da plataforma (o Orari). **Existe um só**, criado pelo seed. Cadastra, edita, inativa e reativa empresas, define o segmento de cada uma (e ajusta acessos e limites) e gerencia usuários de qualquer empresa ativa.
 - **ADMIN**: o cliente, que usa o sistema web. Administra a própria empresa e gerencia os usuários dela. Cada administrador contratado é um usuário `ADMIN` (limite `admins`).
 - **PROFESSIONAL**: profissional que usa só o app (`/app`), sem acesso ao sistema web. Veja "Profissional no app".
 
@@ -78,10 +78,19 @@ Há três tipos, e só eles (o antigo `USER` deixou de existir; a migração `re
 - **Cancelar**: `POST /companies/:id/subscription/cancel` calcula a data sozinho (a empresa usa até o fim do que já pagou, ou do teste em andamento, e só consulta a partir do dia seguinte; sem nada em andamento, a partir de hoje); `DELETE` no mesmo endereço desfaz.
 - Só o SUPER_ADMIN lê e grava (`GET /subscriptions`, `GET`/`PUT /companies/:id/subscription`), com auditoria `SUBSCRIPTION_CHANGED` na empresa da plataforma. O `GET /auth/me` traz `subscription` (situação, somente leitura e último dia da situação; nulo sem assinatura e para o SUPER_ADMIN).
 
+## Segmentos
+
+- Toda empresa tem um **segmento** (`Company.segment`): Essential, Barber, Salon ou Clinical. Ele define o **visual** do sistema e a **oferta** (acessos, limites e preço). Barber e Salon têm a mesma oferta; muda só o visual. Não confundir com o ramo (`BusinessSegment`), mostrado na busca do app.
+- O **plano** da assinatura é interno e sai sempre do segmento (`segment-plan.ts`): Essential → `ESSENTIAL`, Barber e Salon → `PLUS`, Clinical → `CLINICAL`. A API não o recebe nem o devolve; será removido numa próxima etapa.
+- A empresa **nasce** com os acessos e limites do segmento, no cadastro sozinho ou pelo SUPER_ADMIN. Profissionais e administradores incluídos: Essential 1 e 1, Barber e Salon 5 e 2, Clinical 7 e 3. **Pacotes** (Planos e Contratações) entram em todos; no Essential, as parcelas são recebidas pela comanda.
+- **Trocar o segmento** (`PATCH /companies/:id`, só SUPER_ADMIN) muda o visual e o plano interno. Acessos, limites e valor da assinatura **não mudam sozinhos**: a tela pergunta se aplica os acessos e lembra de revisar o valor.
+- O `GET /auth/me` traz o segmento em `company.segment`.
+- Empresas de antes dos segmentos: Essencial virou Essential; as demais começaram no Clinical (o visual de antes), sem mudar acessos, limites ou preço, até o SUPER_ADMIN ajustar.
+
 ## Cadastro sozinho
 
-- `POST /auth/signup` (público, até 5 cadastros por hora por IP): a empresa se cadastra pela landing com o nome do negócio, CPF ou CNPJ, o nome de quem administra, e-mail, celular, senha, o plano escolhido (Essencial, Plus ou Clinical) e o aceite dos termos (obrigatório).
-- Numa transação: a empresa (o nome vira a razão social; o subdomínio sai do nome, com "-2", "-3" se ocupado; fuso de Brasília), os **acessos e limites do plano** (`plan-templates.ts`, espelho dos modelos do painel do SUPER_ADMIN), as categorias de despesa iniciais, o contato principal (celular e e-mail), a **assinatura em teste** (o plano, mensal, no valor da tabela, `trialEndsAt` = hoje + 19: 20 dias contando hoje) e o usuário **ADMIN** (com a auditoria de nascer ADMIN, como no cadastro pelo SUPER_ADMIN). Depois, entra como no login e devolve os tokens.
+- `POST /auth/signup` (público, até 5 cadastros por hora por IP): a empresa se cadastra pela landing com o nome do negócio, CPF ou CNPJ, o nome de quem administra, e-mail, celular, senha, o segmento escolhido (Essential, Barber, Salon ou Clinical) e o aceite dos termos (obrigatório).
+- Numa transação: a empresa (o nome vira a razão social; o subdomínio sai do nome, com "-2", "-3" se ocupado; fuso de Brasília), os **acessos e limites do segmento** (`plan-templates.ts`, espelho dos modelos do painel do SUPER_ADMIN), as categorias de despesa iniciais, o contato principal (celular e e-mail), a **assinatura em teste** (o plano interno do segmento, mensal, no valor da tabela, `trialEndsAt` = hoje + 19: 20 dias contando hoje) e o usuário **ADMIN** (com a auditoria de nascer ADMIN, como no cadastro pelo SUPER_ADMIN). Depois, entra como no login e devolve os tokens.
 - E-mail ou documento já usados: 409 com `field` (`email` ou `document`). Sem confirmação de e-mail por enquanto (não há serviço de envio).
 
 ## Cobranças

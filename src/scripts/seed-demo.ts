@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { randomBytes } from "node:crypto";
 import { NestFactory } from "@nestjs/core";
+import { CompanySegment } from "../../generated/prisma/enums";
 import { AppModule } from "../app.module";
 import { AuthenticatedUser } from "../common/interfaces/authenticated-user.interface";
 import { zonedToUtc } from "../common/time/time-zone";
@@ -39,6 +40,7 @@ const DEMO = {
     fantasyName: "Orari Demo",
     document: "11222333000181",
     subdomain: "demo",
+    segment: CompanySegment.CLINICAL,
     foundationDate: new Date("2024-03-10"),
     timezone: "America/Sao_Paulo",
   },

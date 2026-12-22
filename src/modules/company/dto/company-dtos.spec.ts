@@ -12,6 +12,7 @@ const payload = {
   document: "12abc34501de35",
   foundationDate: "2020-01-15",
   subdomain: "empresa",
+  segment: "BARBER",
 };
 
 describe("CreateCompanyDto", () => {
@@ -47,6 +48,14 @@ describe("CreateCompanyDto", () => {
     );
 
     expect(errors.map((error) => error.property)).toEqual(["document"]);
+  });
+
+  it.each([undefined, "PLUS"])("recusa o segmento %s", async (segment) => {
+    const errors = await validate(
+      plainToInstance(CreateCompanyDto, { ...payload, segment }),
+    );
+
+    expect(errors.map((error) => error.property)).toEqual(["segment"]);
   });
 
   it("exige o documento", async () => {

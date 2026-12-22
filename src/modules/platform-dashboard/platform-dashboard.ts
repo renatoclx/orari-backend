@@ -1,6 +1,6 @@
 import type {
   BillingCycle,
-  SubscriptionPlan,
+  CompanySegment,
 } from "../../../generated/prisma/enums";
 import {
   addDays,
@@ -23,7 +23,6 @@ export const RENEWAL_DAYS = 14;
 export const IDLE_DAYS = 14;
 
 export interface DashboardSubscription extends SubscriptionDates {
-  plan: SubscriptionPlan;
   cycle: BillingCycle;
   price: number;
   discountPercent: number | null;
@@ -35,6 +34,7 @@ export interface DashboardCompany {
   name: string;
   /** Mês de cadastro no fuso da plataforma ("AAAA-MM"). */
   createdMonth: string;
+  segment: CompanySegment;
   /** "Hoje" no fuso da empresa (coluna `date`, UTC 00:00). */
   today: Date;
   subscription: DashboardSubscription | null;
@@ -81,7 +81,7 @@ export interface PlatformDashboard {
   };
   trialConversion: { ended: number; converted: number };
   byStatus: { status: StatusKey; companies: number }[];
-  byPlan: { plan: SubscriptionPlan; companies: number; mrr: number }[];
+  bySegment: { segment: CompanySegment; companies: number; mrr: number }[];
   byCycle: { cycle: BillingCycle; companies: number }[];
   companiesByMonth: { month: string; count: number }[];
   appointmentsByMonth: { month: string; count: number }[];
@@ -101,7 +101,7 @@ export interface PlatformDashboard {
     companyId: string;
     companyName: string;
     status: StatusKey;
-    plan: SubscriptionPlan | null;
+    segment: CompanySegment;
     appointments30d: number;
     clients: number;
     professionals: number;
@@ -117,7 +117,12 @@ const STATUS_ORDER: StatusKey[] = [
   "CANCELED",
   "NONE",
 ];
-const PLAN_ORDER: SubscriptionPlan[] = ["ESSENTIAL", "PLUS", "CLINICAL"];
+const SEGMENT_ORDER: CompanySegment[] = [
+  "ESSENTIAL",
+  "BARBER",
+  "SALON",
+  "CLINICAL",
+];
 const CYCLE_ORDER: BillingCycle[] = ["MONTHLY", "SEMIANNUAL", "ANNUAL"];
 const NO_USAGE: CompanyUsage = {
   appointments30d: 0,
@@ -151,7 +156,10 @@ export function buildPlatformDashboard(
 ): PlatformDashboard {
   const { companies, usage, now } = input;
   const statusCount = new Map<StatusKey, number>();
-  const plans = new Map<SubscriptionPlan, { companies: number; mrr: number }>();
+  const segments = new Map<
+    CompanySegment,
+    { companies: number; mrr: number }
+  >();
   const cycles = new Map<BillingCycle, number>();
   const revenue = {
     mrr: 0,
@@ -193,10 +201,13 @@ export function buildPlatformDashboard(
           false,
         );
         revenue.payingCompanies += 1;
-        const plan = plans.get(subscription.plan) ?? { companies: 0, mrr: 0 };
-        plans.set(subscription.plan, {
-          companies: plan.companies + 1,
-          mrr: plan.mrr + mrr,
+        const segment = segments.get(company.segment) ?? {
+          companies: 0,
+          mrr: 0,
+        };
+        segments.set(company.segment, {
+          companies: segment.companies + 1,
+          mrr: segment.mrr + mrr,
         });
         cycles.set(
           subscription.cycle,
@@ -245,7 +256,7 @@ export function buildPlatformDashboard(
       companyId: company.id,
       companyName: company.name,
       status,
-      plan: subscription?.plan ?? null,
+      segment: company.segment,
       appointments30d: used.appointments30d,
       clients: used.clients,
       professionals: used.professionals,
@@ -284,10 +295,10 @@ export function buildPlatformDashboard(
       status,
       companies: statusCount.get(status) ?? 0,
     })),
-    byPlan: PLAN_ORDER.map((plan) => ({
-      plan,
-      companies: plans.get(plan)?.companies ?? 0,
-      mrr: round2(plans.get(plan)?.mrr ?? 0),
+    bySegment: SEGMENT_ORDER.map((segment) => ({
+      segment,
+      companies: segments.get(segment)?.companies ?? 0,
+      mrr: round2(segments.get(segment)?.mrr ?? 0),
     })),
     byCycle: CYCLE_ORDER.map((cycle) => ({
       cycle,

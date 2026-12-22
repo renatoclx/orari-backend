@@ -183,19 +183,21 @@ model City {
 
 // Empresas não são excluídas, apenas inativadas (ver docs/database.md): sem deletedAt.
 model Company {
-  id              String    @id @default(uuid())
+  id              String         @id @default(uuid())
   corporateReason String
   fantasyName     String?
   // CPF (11) ou CNPJ (14), sem máscara. VarChar: o Char completaria o CPF com espaços.
-  document        String    @unique @db.VarChar(14)
+  document        String         @unique @db.VarChar(14)
   // Opcional: não se aplica a quem usa CPF.
-  foundationDate  DateTime? @db.Date
-  isActive        Boolean   @default(true)
+  foundationDate  DateTime?      @db.Date
+  isActive        Boolean        @default(true)
   // Fuso IANA usado para interpretar janelas de atendimento e horários de recorrência.
-  timezone        String    @default("America/Sao_Paulo")
+  timezone        String         @default("America/Sao_Paulo")
   logoUrl         String?
-  subdomain       String    @unique
-  createdAt       DateTime  @default(now())
+  subdomain       String         @unique
+  // Visual e oferta da empresa (o plano da assinatura sai daqui).
+  segment         CompanySegment
+  createdAt       DateTime       @default(now())
   updatedAt       DateTime?
 
   users                 User[]
@@ -1205,6 +1207,15 @@ model CompanyLimit {
 }
 
 // Planos do Orari (os modelos de acesso do SUPER_ADMIN seguem os mesmos três).
+// Segmento da empresa: define o visual e a oferta (acessos, limites e preço).
+// Não confundir com BusinessSegment, o ramo mostrado na busca do app.
+enum CompanySegment {
+  ESSENTIAL
+  BARBER
+  SALON
+  CLINICAL
+}
+
 enum SubscriptionPlan {
   ESSENTIAL
   PLUS
@@ -1391,22 +1402,22 @@ model ClientMessage {
 // Conta do cliente no app (portal), única no Orari e com senha. Cada clínica
 // continua com o próprio cadastro do cliente (People), ligado a esta conta.
 model ClientAccount {
-  id                  String    @id @default(uuid())
+  id                  String              @id @default(uuid())
   // Telefone com DDD, só dígitos (10 ou 11), como nos contatos. É o login.
-  phone               String    @unique @db.VarChar(11)
+  phone               String              @unique @db.VarChar(11)
   name                String
   passwordHash        String
   // "Meus dados" do app: o cadastro do cliente, copiado para o cadastro em
   // cada clínica ligada à conta ao salvar (ver PortalProfileService).
   email               String?
   // CPF sem máscara (11 dígitos).
-  document            String?   @db.Char(11)
-  birthDate           DateTime? @db.Date
+  document            String?             @db.Char(11)
+  birthDate           DateTime?           @db.Date
   profession          String?
   // Foto da conta; cada clínica recebe a própria cópia do arquivo.
   photoUrl            String?
   // Endereço principal (o mesmo formato dos endereços das pessoas).
-  addressCep          String?   @db.Char(8)
+  addressCep          String?             @db.Char(8)
   addressStreet       String?
   addressNumber       String?
   addressComplement   String?
@@ -1414,13 +1425,13 @@ model ClientAccount {
   addressCityId       String?
   // Interruptores dos avisos do app (Menu): lembretes e agendamentos; novidades
   // e promoções. Desligado, o aviso daquele tipo nem é gravado nem enviado.
-  notifyAppointments  Boolean   @default(true)
-  notifyPromotions    Boolean   @default(true)
+  notifyAppointments  Boolean             @default(true)
+  notifyPromotions    Boolean             @default(true)
   // Última assinatura usada no app, cifrada (AnamnesisCryptoService): o cliente
   // a reaproveita nos próximos termos e pode apagá-la. A forma diz como foi feita.
   signatureImage      String?
   signatureStyle      TermSignatureStyle?
-  createdAt           DateTime  @default(now())
+  createdAt           DateTime            @default(now())
   updatedAt           DateTime?
 
   addressCity City? @relation(fields: [addressCityId], references: [id])

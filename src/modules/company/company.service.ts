@@ -17,9 +17,10 @@ import { detectImageExtension } from "../../common/storage/image-type";
 import { LocalFileStorage } from "../../common/storage/local-file-storage.service";
 import { PaginatedResult } from "../../common/interfaces/paginated-result.interface";
 import {
-  DEFAULT_LIMITS,
-  defaultFeatureAccessRows,
-} from "../company-access/access-catalog";
+  PLAN_LIMITS,
+  planFeatureAccessRows,
+} from "../company-access/plan-templates";
+import { planOfSegment } from "../company-access/segment-plan";
 import { isUniqueConstraintViolation } from "../../prisma/prisma-errors";
 import { PrismaService } from "../../prisma/prisma.service";
 import { CityService } from "../city/city.service";
@@ -93,13 +94,14 @@ export class CompanyService {
   ) {}
 
   async create(dto: CreateCompanyDto): Promise<Company> {
+    // A empresa nasce com os acessos e limites do segmento; o SUPER_ADMIN ajusta depois.
+    const plan = planOfSegment(dto.segment);
     try {
-      // A empresa nasce com o modelo padrão (sem anamnese e turmas); o SUPER_ADMIN ajusta depois.
       return await this.prisma.company.create({
         data: {
           ...dto,
-          featureAccess: { create: defaultFeatureAccessRows() },
-          limit: { create: DEFAULT_LIMITS },
+          featureAccess: { create: planFeatureAccessRows(plan) },
+          limit: { create: PLAN_LIMITS[plan] },
           // Categorias de despesa iniciais das contas a pagar (editáveis).
           expenseCategories: {
             create: DEFAULT_EXPENSE_CATEGORIES.map((name) => ({
@@ -218,10 +220,21 @@ export class CompanyService {
     await this.findById(id);
 
     try {
-      return await this.prisma.company.update({
+      const update = this.prisma.company.update({
         where: { id },
         data: { ...dto, updatedAt: new Date() },
       });
+      if (!dto.segment) return await update;
+      // O plano (interno) acompanha o segmento, se houver assinatura. Acessos,
+      // limites e preço não mudam sozinhos: o SUPER_ADMIN confirma na tela.
+      const [company] = await this.prisma.$transaction([
+        update,
+        this.prisma.companySubscription.updateMany({
+          where: { companyId: id },
+          data: { plan: planOfSegment(dto.segment) },
+        }),
+      ]);
+      return company;
     } catch (error) {
       throw this.mapUniqueViolation(error);
     }

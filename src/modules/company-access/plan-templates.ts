@@ -5,11 +5,13 @@ import { FEATURE_CATALOG, fullAccess } from "./access-catalog";
  * Acessos e limites de cada plano (docs/business-rules/empresa-e-acesso.md,
  * "Cadastro sozinho"). Espelham os modelos do painel do SUPER_ADMIN
  * (frontend: `ACCESS_TEMPLATES` em company-access.ts): mudou um, muda o outro.
- * Usados quando a empresa se cadastra sozinha, no plano escolhido na landing.
+ * Usados quando a empresa nasce (cadastro sozinho ou pelo SUPER_ADMIN), no
+ * plano do segmento dela (segment-plan.ts).
  */
 
-// Essencial: agenda, cadastros, app do cliente e do profissional, receber o
-// cliente (comanda e métodos de pagamento) e os relatórios da agenda.
+// Essential: agenda, cadastros, app do cliente e do profissional, pacotes,
+// receber o cliente (comanda, que também baixa as parcelas de pacote, e métodos
+// de pagamento) e os relatórios da agenda.
 const ESSENTIAL_KEYS = [
   "appointments",
   "recurrences",
@@ -22,6 +24,8 @@ const ESSENTIAL_KEYS = [
   "client-portal",
   "messages",
   "professional-app",
+  "plans",
+  "contracts",
   "tabs",
   "payment-methods",
   "payments",
@@ -57,7 +61,7 @@ export const PLAN_LIMITS: Record<
   SubscriptionPlan,
   { maxProfessionals: number; maxAdmins: number }
 > = {
-  ESSENTIAL: { maxProfessionals: 2, maxAdmins: 1 },
+  ESSENTIAL: { maxProfessionals: 1, maxAdmins: 1 },
   PLUS: { maxProfessionals: 5, maxAdmins: 2 },
   CLINICAL: { maxProfessionals: 7, maxAdmins: 3 },
 };

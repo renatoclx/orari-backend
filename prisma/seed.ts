@@ -107,6 +107,8 @@ async function seedSuperAdmin() {
         corporateReason: env.SEED_COMPANY_CORPORATE_REASON,
         document,
         subdomain: env.SEED_COMPANY_SUBDOMAIN,
+        // A empresa da plataforma usa o visual padrão.
+        segment: "CLINICAL",
         // A data de fundação é opcional: vai só se informada.
         foundationDate: process.env.SEED_COMPANY_FOUNDATION_DATE
           ? new Date(process.env.SEED_COMPANY_FOUNDATION_DATE)

@@ -10,19 +10,14 @@ import {
   Min,
   ValidateIf,
 } from "class-validator";
-import {
-  BillingCycle,
-  SubscriptionPlan,
-} from "../../../../generated/prisma/enums";
+import { BillingCycle } from "../../../../generated/prisma/enums";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_MESSAGE = "Informe a data no formato AAAA-MM-DD";
 
-// Cria ou substitui a assinatura da empresa (PUT, só SUPER_ADMIN).
+// Cria ou substitui a assinatura da empresa (PUT, só SUPER_ADMIN). O plano não
+// vem aqui: sai do segmento da empresa.
 export class UpdateSubscriptionDto {
-  @IsIn(Object.values(SubscriptionPlan), { message: "Plano inválido" })
-  plan!: SubscriptionPlan;
-
   @IsIn(Object.values(BillingCycle), { message: "Ciclo inválido" })
   cycle!: BillingCycle;
 

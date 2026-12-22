@@ -9,7 +9,7 @@ import {
   MaxLength,
   MinLength,
 } from "class-validator";
-import { SubscriptionPlan } from "../../../../generated/prisma/enums";
+import { CompanySegment } from "../../../../generated/prisma/enums";
 import { IsCpfOrCnpj } from "../../../common/validators/document.validator";
 import { IsUserPassword } from "../../user/decorators/is-user-password.decorator";
 
@@ -52,9 +52,9 @@ export class SignupDto {
   @IsUserPassword()
   password!: string;
 
-  /** Plano escolhido na landing; o teste vale com os acessos dele. */
-  @IsIn(Object.values(SubscriptionPlan), { message: "Plano inválido" })
-  plan!: SubscriptionPlan;
+  /** Segmento escolhido na landing; o teste vale com os acessos dele. */
+  @IsIn(Object.values(CompanySegment), { message: "Escolha o segmento" })
+  segment!: CompanySegment;
 
   /** Aceite dos termos de uso e da política de privacidade. */
   @Equals(true, { message: "É preciso aceitar os termos para continuar" })

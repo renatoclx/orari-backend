@@ -16,7 +16,7 @@ import {
   PLATFORM_COMPANY_ID,
   superAdminUser,
 } from "../../../test/fixtures/authenticated-users";
-import { DEFAULT_LIMITS } from "../company-access/access-catalog";
+import { PLAN_LIMITS } from "../company-access/plan-templates";
 
 // A empresa nasce com as categorias de despesa iniciais (nome e nome normalizado).
 const defaultCategories = [
@@ -49,6 +49,7 @@ describe("CompanyService", () => {
     $transaction: vi.fn((operations: Promise<unknown>[]) =>
       Promise.all(operations),
     ),
+    companySubscription: { updateMany: vi.fn() },
     company: {
       create: vi.fn(),
       findMany: vi.fn(),
@@ -68,6 +69,7 @@ describe("CompanyService", () => {
     document: "11222333000181",
     foundationDate: new Date("2020-01-15"),
     subdomain: "orari",
+    segment: "BARBER",
   };
   const company = { id: COMPANY_ID, ...dto, isActive: true };
   // O banco devolve a empresa com o endereço principal (lista de 0 ou 1).
@@ -115,13 +117,13 @@ describe("CompanyService", () => {
         data: {
           ...dto,
           featureAccess: { create: anyArray },
-          limit: { create: DEFAULT_LIMITS },
+          limit: { create: PLAN_LIMITS.PLUS },
           expenseCategories: { create: defaultCategories },
         },
       });
     });
 
-    it("deve nascer com o modelo padrão: sem anamnese e turmas", async () => {
+    it("Barber nasce com os acessos dele: sem fichas e turmas", async () => {
       prismaMock.company.create.mockResolvedValue(company);
 
       await companyService.create(dto);
@@ -147,6 +149,7 @@ describe("CompanyService", () => {
         corporateReason: "Maria Silva",
         document: "52998224725",
         subdomain: "maria",
+        segment: "BARBER",
       };
       prismaMock.company.create.mockResolvedValue({
         id: COMPANY_ID,
@@ -159,7 +162,7 @@ describe("CompanyService", () => {
         data: {
           ...personal,
           featureAccess: { create: anyArray },
-          limit: { create: DEFAULT_LIMITS },
+          limit: { create: PLAN_LIMITS.PLUS },
           expenseCategories: { create: defaultCategories },
         },
       });
@@ -318,6 +321,27 @@ describe("CompanyService", () => {
       expect(prismaMock.company.update).toHaveBeenCalledWith({
         where: { id: COMPANY_ID },
         data: { isActive: false, updatedAt: anyDate },
+      });
+    });
+
+    it("trocar o segmento leva o plano da assinatura, e só ele", async () => {
+      prismaMock.company.findUnique.mockResolvedValue(company);
+      prismaMock.$transaction.mockResolvedValueOnce([
+        { ...company, segment: "ESSENTIAL" },
+        { count: 1 },
+      ]);
+
+      await expect(
+        companyService.update(
+          COMPANY_ID,
+          { segment: "ESSENTIAL" },
+          superAdminUser,
+        ),
+      ).resolves.toMatchObject({ segment: "ESSENTIAL" });
+
+      expect(prismaMock.companySubscription.updateMany).toHaveBeenCalledWith({
+        where: { companyId: COMPANY_ID },
+        data: { plan: "ESSENTIAL" },
       });
     });
 

@@ -72,6 +72,7 @@ const profileSelect = {
       fantasyName: true,
       timezone: true,
       logoUrl: true,
+      segment: true,
     },
   },
 } satisfies Prisma.UserSelect;

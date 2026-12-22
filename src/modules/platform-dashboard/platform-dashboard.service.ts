@@ -45,6 +45,7 @@ export class PlatformDashboardService {
             fantasyName: true,
             createdAt: true,
             timezone: true,
+            segment: true,
             subscription: true,
           },
         }),
@@ -124,6 +125,7 @@ export class PlatformDashboardService {
           .toISOString()
           .slice(0, 7),
         today: localDateOf(now, company.timezone),
+        segment: company.segment,
         subscription: company.subscription && {
           ...company.subscription,
           price: company.subscription.price.toNumber(),

@@ -16,6 +16,7 @@ import {
   PLAN_MONTHLY_PRICE,
   planFeatureAccessRows,
 } from "../company-access/plan-templates";
+import { planOfSegment } from "../company-access/segment-plan";
 import { DEFAULT_EXPENSE_CATEGORIES } from "../expense-category/expense-category.service";
 import { addDays } from "../subscription/subscription-status";
 import { AuthService, type AuthTokens } from "./auth.service";
@@ -42,7 +43,7 @@ export function slugify(name: string): string {
 
 /**
  * Cadastro sozinho (ver docs/business-rules/empresa-e-acesso.md, "Cadastro
- * sozinho"): a empresa, os acessos e limites do plano escolhido, a assinatura
+ * sozinho"): a empresa, os acessos e limites do segmento escolhido, a assinatura
  * em teste por 20 dias, o contato e o administrador, numa transação. Depois,
  * entra como no login (devolve os tokens).
  */
@@ -58,6 +59,7 @@ export class SignupService {
     await this.ensureFree(dto);
     const subdomain = await this.freeSubdomain(slugify(dto.companyName));
     const today = localDateOf(now, DEFAULT_TIME_ZONE);
+    const plan = planOfSegment(dto.segment);
     const password = await bcrypt.hash(dto.password, PASSWORD_SALT_ROUNDS);
 
     try {
@@ -67,9 +69,10 @@ export class SignupService {
             corporateReason: dto.companyName,
             document: dto.document,
             subdomain,
+            segment: dto.segment,
             timezone: DEFAULT_TIME_ZONE,
-            featureAccess: { create: planFeatureAccessRows(dto.plan) },
-            limit: { create: PLAN_LIMITS[dto.plan] },
+            featureAccess: { create: planFeatureAccessRows(plan) },
+            limit: { create: PLAN_LIMITS[plan] },
             // Categorias de despesa iniciais (as mesmas da empresa criada pelo SUPER_ADMIN).
             expenseCategories: {
               create: DEFAULT_EXPENSE_CATEGORIES.map((name) => ({
@@ -87,9 +90,9 @@ export class SignupService {
             },
             subscription: {
               create: {
-                plan: dto.plan,
+                plan,
                 cycle: BillingCycle.MONTHLY,
-                price: PLAN_MONTHLY_PRICE[dto.plan],
+                price: PLAN_MONTHLY_PRICE[plan],
                 // 20 dias contando hoje: o último é hoje + 19.
                 trialEndsAt: addDays(today, TRIAL_DAYS - 1),
               },

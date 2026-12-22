@@ -63,7 +63,6 @@ describe("SubscriptionService", () => {
         subscription: row(),
       });
       await expect(service.findOne(COMPANY_ID, NOW)).resolves.toMatchObject({
-        plan: "PLUS",
         price: 106.8,
         paidUntil: "2027-01-10",
         status: "ACTIVE",
@@ -87,7 +86,6 @@ describe("SubscriptionService", () => {
 
   describe("replace", () => {
     const dto: UpdateSubscriptionDto = {
-      plan: "ESSENTIAL",
       cycle: "MONTHLY",
       extraProfessionals: 0,
       anamnesisAddon: false,
@@ -99,6 +97,7 @@ describe("SubscriptionService", () => {
     beforeEach(() => {
       prismaMock.company.findUnique.mockResolvedValue({
         timezone: "America/Sao_Paulo",
+        segment: "SALON",
         subscription: null,
       });
     });
@@ -106,6 +105,8 @@ describe("SubscriptionService", () => {
     it("grava as datas e registra a auditoria na empresa do SUPER_ADMIN", async () => {
       await service.replace(COMPANY_ID, dto, superAdminUser, "1.1.1.1");
       const update: unknown = expect.objectContaining({
+        // O plano sai do segmento da empresa.
+        plan: "PLUS",
         trialEndsAt: d("2026-12-22"),
         paidUntil: null,
         // "Até quando" sem percentual é descartado.
