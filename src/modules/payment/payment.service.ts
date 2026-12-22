@@ -36,6 +36,7 @@ import { SettlePaymentsDto } from "./dto/settle-payments.dto";
 import { UpdatePaymentDto } from "./dto/update-payment.dto";
 import {
   announceClubPayments,
+  CLUB_APPOINTMENT_NOT_CHARGED,
   type ClubPaymentOrigin,
   clubCycleSelect,
   clubTermSelect,
@@ -275,6 +276,9 @@ export class PaymentService {
       throw new ConflictException(
         "Sessão de pacote não recebe pagamento próprio: ela é cobrada pela contratação",
       );
+    }
+    if (appointment.clubUsage) {
+      throw new ConflictException(CLUB_APPOINTMENT_NOT_CHARGED);
     }
     if (dto.paymentMethodId) {
       await this.paymentMethodService.findOne(dto.paymentMethodId, companyId);

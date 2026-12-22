@@ -139,6 +139,21 @@ export class ClubSubscriptionController {
     return this.subscriptionService.change(id, dto, user.companyId);
   }
 
+  /** Devolve o crédito de uma falta. */
+  @FeatureAction("edit")
+  @HttpCode(204)
+  @Post("appointments/:appointmentId/return-credit")
+  returnCredit(
+    @Param("appointmentId", ParseUUIDPipe) appointmentId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.subscriptionService.returnCredit(
+      appointmentId,
+      user.companyId,
+      user.id,
+    );
+  }
+
   @FeatureAction("remove")
   @Get(":id/cancel-preview")
   previewCancel(

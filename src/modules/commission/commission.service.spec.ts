@@ -6,6 +6,7 @@ import type { PrismaService } from "../../prisma/prisma.service";
 import type { CompanyService } from "../company/company.service";
 import {
   clientPaidFor,
+  clubRate,
   commissionAmount,
   commissionBase,
   packageSessionValue,
@@ -220,20 +221,52 @@ describe("CommissionService.generatePending", () => {
   });
 });
 
+describe("clubRate", () => {
+  it("aplica o percentual do clube sobre a regra, inclusive a fixa", () => {
+    expect(clubRate(d(40), d(80)).toFixed(2)).toBe("32.00");
+    expect(clubRate(d(8), d(50)).toFixed(2)).toBe("4.00");
+    expect(clubRate(d(40), d(0)).toFixed(2)).toBe("0.00");
+  });
+
+  it("fora do clube, a regra não muda", () => {
+    expect(clubRate(d(40), null).toFixed(2)).toBe("40.00");
+  });
+});
+
 describe("clientPaidFor", () => {
   it("avulso: a base inteira só com o pagamento PAID", () => {
     const base = d(10);
     expect(
-      clientPaidFor({ base, payment: paid(10, "PAID"), plan: null }),
+      clientPaidFor({
+        base,
+        fromClub: false,
+        payment: paid(10, "PAID"),
+        plan: null,
+      }),
     ).toEqual(base);
     expect(
-      clientPaidFor({ base, payment: paid(10, "PENDING"), plan: null }).toFixed(
-        2,
-      ),
+      clientPaidFor({
+        base,
+        fromClub: false,
+        payment: paid(10, "PENDING"),
+        plan: null,
+      }).toFixed(2),
     ).toBe("0.00");
-    expect(clientPaidFor({ base, payment: null, plan: null }).toFixed(2)).toBe(
-      "0.00",
-    );
+    expect(
+      clientPaidFor({
+        base,
+        fromClub: false,
+        payment: null,
+        plan: null,
+      }).toFixed(2),
+    ).toBe("0.00");
+  });
+
+  it("atendimento do clube: pago pela mensalidade", () => {
+    const base = d(50);
+    expect(
+      clientPaidFor({ base, payment: null, plan: null, fromClub: true }),
+    ).toEqual(base);
   });
 
   it("sessão de pacote: na proporção do que a contratação recebeu", () => {
@@ -241,6 +274,7 @@ describe("clientPaidFor", () => {
     expect(
       clientPaidFor({
         base,
+        fromClub: false,
         payment: null,
         plan: { total: d(480), paid: d(240) },
       }).toFixed(2),
@@ -249,6 +283,7 @@ describe("clientPaidFor", () => {
     expect(
       clientPaidFor({
         base,
+        fromClub: false,
         payment: null,
         plan: { total: d(480), paid: d(500) },
       }).toFixed(2),

@@ -11,6 +11,7 @@ import { Prisma } from "../../../generated/prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { PeopleService } from "../people/people.service";
 import { BusinessHourService } from "../business-hour/business-hour.service";
+import { ClubUsageService } from "../club/club-usage.service";
 import { ServiceService } from "../service/service.service";
 import { AppointmentService } from "./appointment.service";
 import { CreateAppointmentDto } from "./dto/create-appointment.dto";
@@ -27,6 +28,7 @@ const relations = {
   service: { select: { id: true, name: true, color: true, duration: true } },
   recurringAppointment: { select: { id: true, clientPlanId: true } },
   payment: { select: { status: true, deletedAt: true } },
+  clubUsage: { select: { releasedById: true, returnedAt: true } },
   classSession: {
     select: { id: true, classGroupId: true, capacity: true, cancelledAt: true },
   },
@@ -53,10 +55,12 @@ describe("AppointmentService", () => {
       updateMany: vi.fn(),
       findMany: vi.fn(),
       findFirst: vi.fn(),
+      findUniqueOrThrow: vi.fn(),
       count: vi.fn(),
       update: vi.fn(),
     },
   };
+  const clubUsageServiceMock = { apply: vi.fn(), reapply: vi.fn() };
   const peopleServiceMock = { findOne: vi.fn() };
   const serviceServiceMock = { findActive: vi.fn() };
   const businessHourServiceMock = {
@@ -102,6 +106,12 @@ describe("AppointmentService", () => {
     prismaMock.appointment.create.mockImplementation(
       ({ data }: { data: object }) => ({ id: "appointment-1", ...data }),
     );
+    // Relido depois do clube: é o último gravado.
+    prismaMock.appointment.findUniqueOrThrow.mockImplementation(() => {
+      const { update, create } = prismaMock.appointment;
+      return (update.mock.results.at(-1) ?? create.mock.results.at(-1))
+        ?.value as unknown;
+    });
     prismaMock.appointment.update.mockImplementation(
       ({ where, data }: { where: { id: string }; data: object }) => ({
         ...appointment,
@@ -118,6 +128,7 @@ describe("AppointmentService", () => {
         { provide: ServiceService, useValue: serviceServiceMock },
         { provide: BusinessHourService, useValue: businessHourServiceMock },
         { provide: EventEmitter2, useValue: eventsMock },
+        { provide: ClubUsageService, useValue: clubUsageServiceMock },
       ],
     }).compile();
 
@@ -184,6 +195,10 @@ describe("AppointmentService", () => {
           overBooking: false,
           source: "CLINIC",
         },
+      });
+      // A resposta é relida depois do clube, com o selo dele.
+      expect(prismaMock.appointment.findUniqueOrThrow).toHaveBeenCalledWith({
+        where: { id: "appointment-1" },
         include: relations,
       });
     });
@@ -2237,6 +2252,65 @@ describe("AppointmentService", () => {
         "appointment:p-1",
         "appointment:p-2",
       ]);
+    });
+  });
+
+  describe("clube", () => {
+    const admin = { id: "user-1", type: "ADMIN" as const };
+
+    it("marca e aplica a escolha na mesma transação, sem gravar o campo", async () => {
+      await appointmentService.create(
+        { ...dto, club: "RELEASE" },
+        COMPANY_ID,
+        undefined,
+        admin,
+      );
+      expect(prismaMock.appointment.create.mock.calls[0][0]).not.toHaveProperty(
+        "data.club",
+      );
+      expect(clubUsageServiceMock.apply).toHaveBeenCalledWith(
+        prismaMock,
+        expect.objectContaining({ id: "appointment-1", clientId: "client-1" }),
+        "RELEASE",
+        admin,
+      );
+    });
+
+    it("remarcar confere de novo; só a observação, não", async () => {
+      prismaMock.appointment.findFirst.mockResolvedValueOnce(appointment);
+      await appointmentService.update(
+        "appointment-1",
+        { startAt: new Date(startAt.getTime() + 86_400_000) },
+        COMPANY_ID,
+      );
+      expect(clubUsageServiceMock.reapply).toHaveBeenCalledWith(
+        prismaMock,
+        expect.objectContaining({ id: "appointment-1" }),
+        { choice: undefined, actor: undefined, sameClient: true },
+      );
+
+      clubUsageServiceMock.reapply.mockClear();
+      prismaMock.appointment.findFirst.mockResolvedValueOnce(appointment);
+      await appointmentService.update(
+        "appointment-1",
+        { note: "Chega antes" },
+        COMPANY_ID,
+      );
+      expect(clubUsageServiceMock.reapply).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [{ recurringAppointmentId: "rec-1" }],
+      [{ classSessionId: "session-1" }],
+      [{ status: "COMPLETED" }],
+    ])("recusa a escolha em %j", async (extra) => {
+      prismaMock.appointment.findFirst.mockResolvedValueOnce({
+        ...appointment,
+        ...extra,
+      });
+      await expect(
+        appointmentService.update("appointment-1", { club: "USE" }, COMPANY_ID),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });

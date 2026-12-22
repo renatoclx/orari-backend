@@ -52,6 +52,7 @@ export const clubStateInclude = {
       appointment: { status: { not: "CANCELLED" } },
     },
     select: {
+      appointmentId: true,
       benefitId: true,
       periodStart: true,
       appointment: { select: { status: true } },

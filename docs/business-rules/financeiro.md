@@ -14,6 +14,7 @@
   - **sessão de pacote**: o total contratado ÷ as sessões geradas na contratação (todas, inclusive as canceladas depois), em duas casas (decisão de 2026-11-10: o cancelamento do pacote não muda o valor por sessão; as sessões canceladas simplesmente não geram);
   - **demais** (avulso, recorrência, turma avulsa): o valor do pagamento do atendimento, se não estiver cancelado nem excluído; sem ele, o **preço do serviço** (o avulso que ainda vai ser cobrado na comanda).
 - **Valor**: percentual × base (duas casas, metade para cima) ou o valor fixo. Base, tipo, taxa e valor ficam gravados: mudar a regra do serviço depois não mexe no que já foi gerado.
+- **Atendimento do clube**: a base é o preço do serviço e a taxa gravada já é a regra do serviço × o percentual do clube, inclusive no valor fixo (40% com clube a 80% = 32%). Conta como pago pelo cliente. Ver [clube.md](clube.md).
 - A comissão nasce **mesmo que o cliente ainda não tenha pago**; o quanto o cliente já pagou aparece na consulta.
 - **Consulta** (só o **ADMIN**): pela **data do atendimento** no período (padrão: o mês atual, no fuso da empresa), com profissional opcional (de outra empresa: 404).
   - `GET /commissions/summary`: quantidade, base, comissão e **pago pelo cliente**, no total e por profissional (do maior valor de comissão para o menor).

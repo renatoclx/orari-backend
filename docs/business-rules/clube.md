@@ -52,11 +52,26 @@
 - A devolução entra em Contas a pagar já paga, na categoria "Devoluções".
 - Os horários marcados depois do último dia voltam a ser cobrados à parte.
 
+## Uso na agenda
+
+- Só o agendamento avulso usa créditos: recorrência, pacote e turma, não.
+- Uma única função decide a cobertura (`coverageOf`): situação da assinatura, dia da semana, serviço e saldo, sempre na **data do atendimento**. Serviço em mais de um benefício gasta primeiro o à vontade, depois o do próprio serviço e por último o de todos os serviços.
+- Ao marcar, `club` diz a escolha:
+  - vazio: usa o crédito se estiver coberto; senão, cobra à parte. É o que vale para o agendamento feito no app do cliente;
+  - `USE`: usa o crédito; se não estiver mais coberto, 409 e nada é gravado;
+  - `CHARGE`: cobra à parte;
+  - `RELEASE` ("Liberar pelo clube"): só o ADMIN (403). Não gasta saldo e registra quem liberou.
+- O servidor decide de novo ao gravar, com a assinatura travada: duas marcações juntas não passam do saldo.
+- Mudar data, serviço ou cliente confere de novo. Sem escolha, o crédito que deixa de cobrir volta, e o atendimento passa a ser cobrado; o liberado continua liberado para o mesmo cliente. Só dá para trocar a escolha antes de iniciar.
+- Agendamento que já tem cobrança não passa para o clube (409).
+- Cancelar devolve o crédito. A **falta gasta**; o administrador pode devolver, uma vez só.
+- Comissão: o percentual do clube, guardado ao marcar, sobre a comissão normal, inclusive a fixa (ver [financeiro.md](financeiro.md)). O liberado também gera; a falta, não.
+
 ## Pagamentos do clube
 
 - São a quarta origem de [pagamento](pagamentos.md) e não podem ser excluídos.
 - Cancelar uma mensalidade em Pagamentos a perdoa: o mês continua valendo. O adiantado só é cancelado pela assinatura.
-- Atendimento do clube não gera cobrança própria.
+- Atendimento do clube não gera cobrança própria nem aceita pagamento (409). Na comanda aparece sem valor.
 
 ## Rotas
 
@@ -67,6 +82,9 @@
 | `GET /club-subscriptions/eligible-appointments`           | Horários que podem passar para o clube        |
 | `POST /club-subscriptions/:id/change-preview` e `/change` | Prévia (não grava) e troca de clube           |
 | `GET .../:id/cancel-preview`, `POST .../:id/cancel`       | Prévia e cancelamento                         |
+| `POST /club-subscriptions/appointments/:id/return-credit` | Devolve o crédito de uma falta                |
+| `GET /appointments/club-member?clientId=`                 | O clube do cliente (ou nulo)                  |
+| `GET /appointments/club-coverage`                         | O clube cobre este serviço neste horário?     |
 | `GET/PUT /club-settings`                                  | Dias de tolerância                            |
 
 A baixa é a de sempre (`PATCH /payments/settle`).

@@ -17,6 +17,7 @@ import {
 } from "./commission-advance.service";
 import {
   clientPaidFor,
+  clubRate,
   commissionAmount,
   commissionBase,
   packageSessionValue,
@@ -90,6 +91,7 @@ const commissionSelect = {
       client: person,
       service: person,
       payment: { select: { status: true, deletedAt: true } },
+      clubUsage: { select: { id: true } },
       recurringAppointment: {
         select: {
           clientPlan: {
@@ -367,6 +369,7 @@ export class CommissionService {
         companyId: true,
         professionalId: true,
         payment: { select: { amount: true, status: true, deletedAt: true } },
+        clubUsage: { select: { commissionPercent: true } },
         recurringAppointment: {
           select: {
             clientPlanId: true,
@@ -388,8 +391,11 @@ export class CommissionService {
       }
     }
 
-    const rate = service.commissionValue!;
     const data = rows.map((row) => {
+      const rate = clubRate(
+        service.commissionValue!,
+        row.clubUsage?.commissionPercent ?? null,
+      );
       const clientPlanId = row.recurringAppointment?.clientPlanId ?? null;
       const base = commissionBase(
         { payment: row.payment, clientPlanId },
@@ -479,6 +485,7 @@ function paidOf(row: {
   baseAmount: Decimal;
   appointment: {
     payment: { status: PaymentStatus; deletedAt: Date | null } | null;
+    clubUsage: { id: string } | null;
     recurringAppointment: {
       clientPlan: {
         totalAmount: Decimal;
@@ -491,6 +498,7 @@ function paidOf(row: {
   return clientPaidFor({
     base: row.baseAmount,
     payment: row.appointment.payment,
+    fromClub: Boolean(row.appointment.clubUsage),
     plan: plan
       ? {
           total: plan.totalAmount,

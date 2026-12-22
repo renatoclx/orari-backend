@@ -24,6 +24,10 @@ import {
   AppointmentPageDto,
   AppointmentResponseDto,
 } from "./dto/appointment-response.dto";
+import {
+  ClubCoverageQueryDto,
+  ClubMemberQueryDto,
+} from "./dto/club-coverage-query.dto";
 import { CreateAppointmentDto } from "./dto/create-appointment.dto";
 import { FindAppointmentsQueryDto } from "./dto/find-appointments-query.dto";
 import { UpdateAppointmentDto } from "./dto/update-appointment.dto";
@@ -42,7 +46,12 @@ export class AppointmentController {
     @Body() dto: CreateAppointmentDto,
     @CurrentUser() currentUser: AuthenticatedUser,
   ) {
-    return this.appointmentService.create(dto, currentUser.companyId);
+    return this.appointmentService.create(
+      dto,
+      currentUser.companyId,
+      undefined,
+      currentUser,
+    );
   }
 
   @Get()
@@ -61,6 +70,33 @@ export class AppointmentController {
     @CurrentUser() currentUser: AuthenticatedUser,
   ) {
     return this.appointmentService.findAll(query, currentUser.companyId);
+  }
+
+  // As duas ficam na agenda, e não no Clube: quem marca nem sempre é o ADMIN.
+  @Get("club-member")
+  async clubMember(
+    @Query() { clientId }: ClubMemberQueryDto,
+    @CurrentUser() currentUser: AuthenticatedUser,
+  ) {
+    return {
+      member: await this.appointmentService.clubMember(
+        clientId,
+        currentUser.companyId,
+      ),
+    };
+  }
+
+  @Get("club-coverage")
+  async clubCoverage(
+    @Query() query: ClubCoverageQueryDto,
+    @CurrentUser() currentUser: AuthenticatedUser,
+  ) {
+    return {
+      coverage: await this.appointmentService.clubCoverage(
+        query,
+        currentUser.companyId,
+      ),
+    };
   }
 
   @Get(":id")
@@ -91,6 +127,12 @@ export class AppointmentController {
     @Body() dto: UpdateAppointmentDto,
     @CurrentUser() currentUser: AuthenticatedUser,
   ) {
-    return this.appointmentService.update(id, dto, currentUser.companyId);
+    return this.appointmentService.update(
+      id,
+      dto,
+      currentUser.companyId,
+      "clinic",
+      currentUser,
+    );
   }
 }

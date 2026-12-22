@@ -631,6 +631,19 @@ export class ClubSubscriptionService {
     return this.findOne(id, companyId, now);
   }
 
+  returnCredit(
+    appointmentId: string,
+    companyId: string,
+    userId: string,
+  ): Promise<void> {
+    return this.usageService.returnCredit(
+      this.prisma,
+      appointmentId,
+      companyId,
+      userId,
+    );
+  }
+
   /**
    * Até quando o clube vale depois de cancelado. O que está pago é usado até o
    * fim; mês em aberto, suspensão e adiantado sem baixa encerram hoje.

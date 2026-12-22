@@ -56,6 +56,9 @@ export interface ClubPaymentOrigin {
   to: Date | null;
 }
 
+export const CLUB_APPOINTMENT_NOT_CHARGED =
+  "Atendimento do clube não recebe pagamento próprio: ele já está na mensalidade";
+
 /** Avisa o Clube, depois de gravar, e espera a assinatura ser atualizada. */
 export async function announceClubPayments(
   events: EventEmitter2,

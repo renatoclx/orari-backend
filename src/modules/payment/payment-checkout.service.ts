@@ -22,6 +22,7 @@ import { FindCheckoutsQueryDto } from "./dto/find-checkouts-query.dto";
 import { SettleCheckoutDto } from "./dto/settle-checkout.dto";
 import {
   announceClubPayments,
+  CLUB_APPOINTMENT_NOT_CHARGED,
   type ClubPaymentOrigin,
   clubCycleSelect,
   clubTermSelect,
@@ -51,6 +52,8 @@ const checkoutAppointmentSelect = {
   service: { select: { id: true, name: true, price: true } },
   professional: { select: { id: true, name: true } },
   recurringAppointment: { select: { clientPlanId: true } },
+  // Pelo clube: aparece sem valor (já está na mensalidade).
+  clubUsage: { select: { releasedById: true } },
 } satisfies Prisma.AppointmentSelect;
 
 // Pagamento anterior: a origem identifica o atendimento ou a contratação.
@@ -346,6 +349,7 @@ export class PaymentCheckoutService {
             recurringAppointmentId: appointment.recurringAppointmentId,
             clientPlanId:
               appointment.recurringAppointment?.clientPlanId ?? null,
+            clubUsage: appointment.clubUsage,
             payment: payment ? this.toCheckoutPayment(payment, today) : null,
           };
         },
@@ -450,6 +454,7 @@ export class PaymentCheckoutService {
                 status: true,
                 service: { select: { price: true } },
                 recurringAppointment: { select: { clientPlanId: true } },
+                clubUsage: { select: { id: true } },
                 payment: { select: { deletedAt: true } },
               },
             })
@@ -548,6 +553,7 @@ export class PaymentCheckoutService {
       status: AppointmentStatus;
       service: { price: Decimal | null };
       recurringAppointment: { clientPlanId: string | null } | null;
+      clubUsage: { id: string } | null;
       payment: { deletedAt: Date | null } | null;
     }[],
   ) {
@@ -564,6 +570,9 @@ export class PaymentCheckoutService {
         throw new ConflictException(
           "Sessão de pacote não recebe pagamento próprio: ela é cobrada pela contratação",
         );
+      }
+      if (appointment.clubUsage) {
+        throw new ConflictException(CLUB_APPOINTMENT_NOT_CHARGED);
       }
       if (appointment.payment && appointment.payment.deletedAt === null) {
         throw new ConflictException("Este agendamento já possui um pagamento");

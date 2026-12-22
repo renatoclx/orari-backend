@@ -24,6 +24,13 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { BusinessHourService } from "../business-hour/business-hour.service";
 import { PeopleService } from "../people/people.service";
 import { ServiceService } from "../service/service.service";
+import {
+  type ClubActor,
+  type ClubCoverage,
+  type ClubMember,
+  ClubUsageService,
+} from "../club/club-usage.service";
+import { ClubCoverageQueryDto } from "./dto/club-coverage-query.dto";
 import { CreateAppointmentDto } from "./dto/create-appointment.dto";
 import { FindAppointmentsQueryDto } from "./dto/find-appointments-query.dto";
 import { UpdateAppointmentDto } from "./dto/update-appointment.dto";
@@ -44,6 +51,8 @@ const withRelations = {
   // pacote não): a tela só oferece "Marcar falta" enquanto o pagamento não foi
   // recebido. O `deletedAt` deixa ignorar o excluído, como a regra da falta faz.
   payment: { select: { status: true, deletedAt: true } },
+  // Pelo clube: não cobra. `releasedById` diz que foi liberado fora da regra.
+  clubUsage: { select: { releasedById: true, returnedAt: true } },
   // Sessão da turma a que o agendamento pertence (ver docs/turmas.md), ou null.
   // O cancelledAt diz se a sessão inteira foi cancelada.
   classSession: {
@@ -172,6 +181,7 @@ export class AppointmentService {
     private readonly serviceService: ServiceService,
     private readonly businessHourService: BusinessHourService,
     private readonly events: EventEmitter2,
+    private readonly clubUsageService: ClubUsageService,
   ) {}
 
   /** Anuncia o que a clínica fez (ver common/events/appointment-events.ts). */
@@ -203,7 +213,9 @@ export class AppointmentService {
     dto: CreateAppointmentDto,
     companyId: string,
     source: AppointmentSource = AppointmentSource.CLINIC,
+    user?: ClubActor,
   ): Promise<AppointmentWithRelations> {
+    const { club, ...fields } = dto;
     this.ensureIsNotInThePast(dto.startAt);
     await this.ensureParticipants(dto.clientId, dto.professionalId, companyId);
 
@@ -232,9 +244,19 @@ export class AppointmentService {
         companyId,
       );
 
-      return tx.appointment.create({
+      const { id } = await tx.appointment.create({
         // O valor gravado é o calculado, e não o que veio no payload.
-        data: { ...dto, endAt, companyId, overBooking, source },
+        data: { ...fields, endAt, companyId, overBooking, source },
+      });
+      // Junto com o agendamento: sem crédito, nada é gravado.
+      await this.clubUsageService.apply(
+        tx,
+        { ...fields, id, companyId },
+        club,
+        user,
+      );
+      return tx.appointment.findUniqueOrThrow({
+        where: { id },
         include: withRelations,
       });
     });
@@ -247,6 +269,20 @@ export class AppointmentService {
       created,
     );
     return created;
+  }
+
+  clubMember(clientId: string, companyId: string): Promise<ClubMember | null> {
+    return this.clubUsageService.member(this.prisma, clientId, companyId);
+  }
+
+  clubCoverage(
+    query: ClubCoverageQueryDto,
+    companyId: string,
+  ): Promise<ClubCoverage | null> {
+    return this.clubUsageService.coverage(this.prisma, {
+      ...query,
+      companyId,
+    });
   }
 
   async findAll(
@@ -333,9 +369,10 @@ export class AppointmentService {
     dto: UpdateAppointmentDto,
     companyId: string,
     actor: "clinic" | "client" = "clinic",
+    user?: ClubActor,
   ): Promise<AppointmentWithRelations> {
     const appointment = await this.findOne(id, companyId);
-    const updated = await this.applyUpdate(appointment, dto, companyId);
+    const updated = await this.applyUpdate(appointment, dto, companyId, user);
 
     if (actor === "clinic") {
       if (
@@ -357,10 +394,12 @@ export class AppointmentService {
 
   private async applyUpdate(
     appointment: Appointment,
-    dto: UpdateAppointmentDto,
+    { club, ...dto }: UpdateAppointmentDto,
     companyId: string,
+    user?: ClubActor,
   ): Promise<AppointmentWithRelations> {
     const { id } = appointment;
+    if (club) this.ensureCanChooseClub(appointment);
 
     // Estados finais (cancelado e falta) não mudam de status.
     this.ensureNotReopened(appointment, dto);
@@ -470,9 +509,32 @@ export class AppointmentService {
             id,
           );
         }
-        return tx.appointment.update({
+        const saved = await tx.appointment.update({
           where: { id },
           data,
+          include: withRelations,
+        });
+        // Só o avulso usa créditos; o que mudou decide a cobertura de novo.
+        const sameClient = clientId === appointment.clientId;
+        const reviews =
+          club !== undefined ||
+          !sameClient ||
+          serviceId !== appointment.serviceId ||
+          startAt.getTime() !== appointment.startAt.getTime();
+        if (
+          !reviews ||
+          appointment.recurringAppointmentId ||
+          appointment.classSessionId
+        ) {
+          return saved;
+        }
+        await this.clubUsageService.reapply(tx, saved, {
+          choice: club,
+          actor: user,
+          sameClient,
+        });
+        return tx.appointment.findUniqueOrThrow({
+          where: { id },
           include: withRelations,
         });
       });
@@ -770,6 +832,24 @@ export class AppointmentService {
       dto.status !== AppointmentStatus.CANCELLED
     ) {
       throw new BadRequestException(message);
+    }
+  }
+
+  // Recorrência, pacote e turma não usam créditos do clube.
+  private ensureCanChooseClub({
+    status,
+    recurringAppointmentId,
+    classSessionId,
+  }: Appointment) {
+    if (recurringAppointmentId || classSessionId) {
+      throw new BadRequestException(
+        "O clube vale só para agendamentos avulsos, fora de recorrência, pacote e turma",
+      );
+    }
+    if (!UPCOMING_STATUSES.includes(status)) {
+      throw new BadRequestException(
+        "Só se muda o clube de um atendimento que ainda não iniciou",
+      );
     }
   }
 
