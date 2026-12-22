@@ -34,10 +34,13 @@ import { SummaryPaymentsQueryDto } from "./dto/summary-payments-query.dto";
 import { SettlePaymentsDto } from "./dto/settle-payments.dto";
 import { UpdatePaymentDto } from "./dto/update-payment.dto";
 import {
+  type ClubPaymentOrigin,
+  clubCycleSelect,
   ensurePaidAtIsNotFuture,
   isOverdue,
   mapUniqueViolation,
   saleItemsSelect,
+  toClubOrigin,
 } from "./payment-rules";
 import { buildOrderBy, type SortDir } from "../../common/sort/build-order-by";
 import { nullsLast } from "../../common/sort/common-orders";
@@ -121,14 +124,15 @@ export type PaymentResponse = Payment & { isOverdue: boolean };
 const clientSelect = { select: { id: true, name: true } } as const;
 
 /**
- * O cliente de um pagamento: o do atendimento, o da contratação ou o da venda
- * (todo pagamento tem uma das três origens).
+ * O cliente de um pagamento: o do atendimento, o da contratação, o da venda
+ * ou o da assinatura do clube (todo pagamento tem uma das quatro origens).
  */
 const clientWhere = (clientId: string): Prisma.PaymentWhereInput => ({
   OR: [
     { appointment: { clientId } },
     { clientPlan: { clientId } },
     { productSale: { clientId } },
+    { clubSubscription: { clientId } },
   ],
 });
 
@@ -175,6 +179,8 @@ const withOrigin = {
       items: saleItemsSelect,
     },
   },
+  clubSubscription: { select: { id: true, client: clientSelect } },
+  clubCycles: clubCycleSelect,
 } satisfies Prisma.PaymentInclude;
 
 type PaymentWithOrigin = Prisma.PaymentGetPayload<{
@@ -184,7 +190,14 @@ type PaymentWithOrigin = Prisma.PaymentGetPayload<{
 // O cliente sai no nível do pagamento (é o do atendimento, o da contratação ou
 // o da venda); a origem não o repete.
 export type PaymentListItem = PaymentResponse &
-  Omit<PaymentWithOrigin, "appointment" | "clientPlan" | "productSale"> & {
+  Omit<
+    PaymentWithOrigin,
+    | "appointment"
+    | "clientPlan"
+    | "productSale"
+    | "clubSubscription"
+    | "clubCycles"
+  > & {
     client: { id: string; name: string };
     appointment: Omit<
       NonNullable<PaymentWithOrigin["appointment"]>,
@@ -198,6 +211,7 @@ export type PaymentListItem = PaymentResponse &
       NonNullable<PaymentWithOrigin["productSale"]>,
       "client"
     > | null;
+    clubSubscription: ClubPaymentOrigin | null;
   };
 
 // Um cartão do resumo: soma e quantidade, com o total em texto de duas casas.
@@ -783,18 +797,32 @@ export class PaymentService {
   // Leva o cliente (do atendimento, da contratação ou da venda) para o nível
   // do pagamento.
   private toListItem(payment: PaymentWithOrigin) {
-    const { appointment, clientPlan, productSale, ...rest } = payment;
+    const {
+      appointment,
+      clientPlan,
+      productSale,
+      clubSubscription,
+      clubCycles,
+      ...rest
+    } = payment;
     const { client: appointmentClient, ...appointmentRest } = appointment ?? {};
     const { client: planClient, ...planRest } = clientPlan ?? {};
     const { client: saleClient, ...saleRest } = productSale ?? {};
 
     return {
       ...rest,
-      // Todo pagamento pertence a um agendamento, a uma contratação ou a uma venda.
-      client: (appointmentClient ?? planClient ?? saleClient)!,
+      // Todo pagamento pertence a um agendamento, a uma contratação, a uma
+      // venda ou a uma assinatura do clube.
+      client: (appointmentClient ??
+        planClient ??
+        saleClient ??
+        clubSubscription?.client)!,
       appointment: appointment ? appointmentRest : null,
       clientPlan: clientPlan ? planRest : null,
       productSale: productSale ? saleRest : null,
+      clubSubscription: clubSubscription
+        ? toClubOrigin(clubSubscription.id, clubCycles)
+        : null,
     } as Omit<PaymentListItem, "isOverdue">;
   }
 

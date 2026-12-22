@@ -26,6 +26,7 @@ const ESSENTIAL_KEYS = [
   "professional-app",
   "plans",
   "contracts",
+  "club",
   "tabs",
   "payment-methods",
   "payments",

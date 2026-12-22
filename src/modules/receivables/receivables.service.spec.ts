@@ -269,6 +269,28 @@ describe("ReceivablesService", () => {
     });
   });
 
+  it("devedores: mensalidade do clube em atraso leva o cliente da assinatura", async () => {
+    findMany.mockResolvedValueOnce([
+      {
+        amount: new Decimal(150),
+        dueDate: new Date("2026-01-05"),
+        appointment: null,
+        clientPlan: null,
+        productSale: null,
+        clubSubscription: {
+          client: { id: "c-club", name: "Caio", photoUrl: null, contacts: [] },
+        },
+      },
+    ] as never);
+    const result = await service.debtors({ page: 1, limit: 10 }, "c-1");
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({
+      id: "c-club",
+      name: "Caio",
+      overdue: "150.00",
+    });
+  });
+
   it("devedores: busca pelo nome sem acento e caixa", async () => {
     const result = await service.debtors(
       { search: "ÁNA", page: 1, limit: 10 },

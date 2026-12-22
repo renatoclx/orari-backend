@@ -56,6 +56,7 @@ describe("summarizeReceived", () => {
       appointments: "200.00",
       packages: "0.00",
       products: "0.00",
+      clubs: "0.00",
     });
     expect(report.series.points[2].packages).toBe("500.00");
     expect(report.series.points[4].appointments).toBe("50.00");
@@ -122,6 +123,35 @@ describe("FinancialReportService", () => {
       (prismaMock.payment.findMany.mock.calls[0][0] as { where: object }).where,
     ).toEqual(where);
     expect(result.packages).toEqual({ count: 1, amount: "300.00" });
+  });
+
+  it("mensalidade do clube: origem própria no resumo e no extrato", async () => {
+    const row = {
+      id: "p-3",
+      paidAt: new Date("2026-11-04T12:00:00Z"),
+      amount: new Decimal(150),
+      clubSubscriptionId: "cs-1",
+      paymentMethod: pix,
+      clubSubscription: { client: { id: "c-caio", name: "Caio" } },
+      clubCycles: [{ term: { club: { name: "Clube Flex" } } }],
+    };
+    prismaMock.payment.findMany.mockResolvedValue([row]);
+
+    const report = await service.report({}, "c-1", NOW);
+    expect(report.clubs).toEqual({ count: 1, amount: "150.00" });
+    expect(report.appointments.count).toBe(0);
+    expect(report.received).toEqual({ count: 1, amount: "150.00" });
+
+    const { items } = await service.payments(
+      { page: 1, limit: 10 },
+      "c-1",
+      NOW,
+    );
+    expect(items[0]).toMatchObject({
+      origin: "club",
+      description: "Clube Flex",
+      client: { id: "c-caio", name: "Caio" },
+    });
   });
 
   it("extrato: cliente e descrição pela origem", async () => {

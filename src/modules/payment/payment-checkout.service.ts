@@ -20,11 +20,14 @@ import { PaymentMethodService } from "../payment-method/payment-method.service";
 import { FindCheckoutsQueryDto } from "./dto/find-checkouts-query.dto";
 import { SettleCheckoutDto } from "./dto/settle-checkout.dto";
 import {
+  type ClubPaymentOrigin,
+  clubCycleSelect,
   ensurePaidAtIsNotFuture,
   isOverdue,
   mapUniqueViolation,
   saleItemsSelect,
   sumAmounts,
+  toClubOrigin,
 } from "./payment-rules";
 
 // Atendimentos que dão comanda ao cliente no dia: cancelado e não comparecimento ficam de fora.
@@ -75,6 +78,8 @@ const previousPaymentInclude = {
       items: saleItemsSelect,
     },
   },
+  clubSubscription: { select: { id: true, clientId: true } },
+  clubCycles: clubCycleSelect,
 } satisfies Prisma.PaymentInclude;
 
 // Venda de hoje na comanda: itens e o pagamento (só as não canceladas).
@@ -129,6 +134,7 @@ export type CheckoutPreviousPayment = CheckoutPayment & {
     NonNullable<PreviousPaymentRow["productSale"]>,
     "clientId"
   > | null;
+  clubSubscription: ClubPaymentOrigin | null;
 };
 
 // Venda de produtos de hoje, com o pagamento dela.
@@ -204,6 +210,8 @@ export class PaymentCheckoutService {
         },
         { appointmentsAsClient: { some: { payment: { is: paidToday } } } },
         { clientPlans: { some: { payments: { some: paidToday } } } },
+        // Mensalidade do clube paga hoje, mesmo sem atendimento.
+        { clubSubscriptions: { some: { payments: { some: paidToday } } } },
         // Comprou hoje (venda não cancelada) ou pagou hoje uma venda.
         {
           productSales: {
@@ -265,6 +273,7 @@ export class PaymentCheckoutService {
               { appointment: { clientId: { in: pageIds } } },
               { clientPlan: { clientId: { in: pageIds } } },
               { productSale: { clientId: { in: pageIds } } },
+              { clubSubscription: { clientId: { in: pageIds } } },
             ],
           },
           {
@@ -313,7 +322,8 @@ export class PaymentCheckoutService {
       (payment) =>
         (payment.appointment?.clientId ??
           payment.clientPlan?.clientId ??
-          payment.productSale?.clientId)!,
+          payment.productSale?.clientId ??
+          payment.clubSubscription?.clientId)!,
     );
     const salesByClient = this.groupBy(sales, (sale) => sale.clientId);
 
@@ -414,6 +424,7 @@ export class PaymentCheckoutService {
                 appointment: { select: { clientId: true } },
                 clientPlan: { select: { clientId: true } },
                 productSale: { select: { clientId: true } },
+                clubSubscription: { select: { clientId: true } },
               },
             })
           : [];
@@ -453,7 +464,8 @@ export class PaymentCheckoutService {
           (payment) =>
             payment.appointment?.clientId ??
             payment.clientPlan?.clientId ??
-            payment.productSale?.clientId,
+            payment.productSale?.clientId ??
+            payment.clubSubscription?.clientId,
         ),
         ...appointments.map((appointment) => appointment.clientId),
       ]);
@@ -603,10 +615,13 @@ export class PaymentCheckoutService {
     payment: PreviousPaymentRow,
     today: Date,
   ): CheckoutPreviousPayment {
-    const { appointment, clientPlan, productSale } = payment;
+    const { appointment, clientPlan, productSale, clubSubscription } = payment;
 
     return {
       ...this.toCheckoutPayment(payment, today),
+      clubSubscription: clubSubscription
+        ? toClubOrigin(clubSubscription.id, payment.clubCycles)
+        : null,
       productSale: productSale
         ? {
             id: productSale.id,

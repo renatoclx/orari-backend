@@ -1,6 +1,9 @@
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { Prisma } from "../../../generated/prisma/client";
-import { PaymentStatus } from "../../../generated/prisma/enums";
+import {
+  PaymentStatus,
+  type ClubBilling,
+} from "../../../generated/prisma/enums";
 import { Decimal } from "../../../generated/prisma/internal/prismaNamespace";
 import { isUniqueConstraintViolation } from "../../prisma/prisma-errors";
 
@@ -18,6 +21,42 @@ export const saleItemsSelect = {
   },
   orderBy: { id: "asc" },
 } satisfies Prisma.ProductSale$itemsArgs;
+
+// Meses da assinatura cobertos pelo pagamento: o primeiro diz o clube e o
+// começo; o último, até quando vale (no adiantado são vários).
+export const clubCycleSelect = {
+  select: {
+    startDate: true,
+    endDate: true,
+    term: { select: { billing: true, club: { select: { name: true } } } },
+  },
+  orderBy: { startDate: "asc" },
+} satisfies Prisma.Payment$clubCyclesArgs;
+
+type ClubCycleRow = Prisma.ClubCycleGetPayload<typeof clubCycleSelect>;
+
+/** Origem "clube" de um pagamento: qual assinatura, clube e período ele paga. */
+export interface ClubPaymentOrigin {
+  id: string;
+  clubName: string;
+  billing: ClubBilling | null;
+  from: Date | null;
+  to: Date | null;
+}
+
+export function toClubOrigin(
+  subscriptionId: string,
+  cycles: ClubCycleRow[],
+): ClubPaymentOrigin {
+  const first = cycles.at(0);
+  return {
+    id: subscriptionId,
+    clubName: first?.term.club.name ?? "",
+    billing: first?.term.billing ?? null,
+    from: first?.startDate ?? null,
+    to: cycles.at(-1)?.endDate ?? null,
+  };
+}
 
 /**
  * Atraso é derivado, não gravado: pendente com vencimento antes de hoje. O

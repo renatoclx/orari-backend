@@ -36,38 +36,41 @@ model User {
   updatedAt             DateTime?
   deletedAt             DateTime?
 
-  company                   Company                      @relation(fields: [companyId], references: [id])
-  people                    People?                      @relation(fields: [peopleId], references: [id])
-  refreshTokens             RefreshToken[]
-  passwordResetTokens       PasswordResetToken[]
-  notifications             UserNotification[]
-  notificationPreferences   UserNotificationPreference[]
-  pushSubscriptions         UserPushSubscription[]
-  auditLogs                 AuditLog[]
-  messageCampaigns          MessageCampaign[]
-  agendaBlocks              AgendaBlock[]
-  anamnesisTemplateVersions AnamnesisTemplateVersion[]
-  termTemplateVersions      TermTemplateVersion[]
-  termsSent                 TermDocument[]               @relation("TermSentBy")
-  termsCancelled            TermDocument[]               @relation("TermCancelledBy")
-  termsRevoked              TermDocument[]               @relation("TermRevokedBy")
-  anamnesisEntries          AnamnesisEntry[]
-  anamnesisImagesUploaded   AnamnesisImage[]             @relation("AnamnesisImageUploadedBy")
-  anamnesisImagesRemoved    AnamnesisImage[]             @relation("AnamnesisImageRemovedBy")
+  company                    Company                      @relation(fields: [companyId], references: [id])
+  clubSubscriptionsCancelled ClubSubscription[]           @relation("ClubSubscriptionCancelledBy")
+  clubUsagesReleased         ClubUsage[]                  @relation("ClubUsageReleasedBy")
+  clubUsagesReturned         ClubUsage[]                  @relation("ClubUsageReturnedBy")
+  people                     People?                      @relation(fields: [peopleId], references: [id])
+  refreshTokens              RefreshToken[]
+  passwordResetTokens        PasswordResetToken[]
+  notifications              UserNotification[]
+  notificationPreferences    UserNotificationPreference[]
+  pushSubscriptions          UserPushSubscription[]
+  auditLogs                  AuditLog[]
+  messageCampaigns           MessageCampaign[]
+  agendaBlocks               AgendaBlock[]
+  anamnesisTemplateVersions  AnamnesisTemplateVersion[]
+  termTemplateVersions       TermTemplateVersion[]
+  termsSent                  TermDocument[]               @relation("TermSentBy")
+  termsCancelled             TermDocument[]               @relation("TermCancelledBy")
+  termsRevoked               TermDocument[]               @relation("TermRevokedBy")
+  anamnesisEntries           AnamnesisEntry[]
+  anamnesisImagesUploaded    AnamnesisImage[]             @relation("AnamnesisImageUploadedBy")
+  anamnesisImagesRemoved     AnamnesisImage[]             @relation("AnamnesisImageRemovedBy")
   // Adiantamentos de comissão que este usuário lançou.
-  commissionAdvances        CommissionAdvance[]
+  commissionAdvances         CommissionAdvance[]
   // Fechamentos de comissão que este usuário fez e os que desfez.
-  closingsCreated           CommissionClosing[]          @relation("CommissionClosingCreatedBy")
-  closingsCancelled         CommissionClosing[]          @relation("CommissionClosingCancelledBy")
+  closingsCreated            CommissionClosing[]          @relation("CommissionClosingCreatedBy")
+  closingsCancelled          CommissionClosing[]          @relation("CommissionClosingCancelledBy")
   // Contas a pagar que este usuário lançou.
-  payablesCreated           Payable[]                    @relation("PayableCreatedBy")
+  payablesCreated            Payable[]                    @relation("PayableCreatedBy")
   // Movimentações de estoque que este usuário lançou.
-  stockMovements            StockMovement[]
+  stockMovements             StockMovement[]
   // Vendas de produto que este usuário lançou e as que cancelou.
-  productSalesCreated       ProductSale[]                @relation("ProductSaleCreatedBy")
-  productSalesCancelled     ProductSale[]                @relation("ProductSaleCancelledBy")
-  subscriptionPayments      SubscriptionPayment[]
-  cashOpeningBalances       CashOpeningBalance[]
+  productSalesCreated        ProductSale[]                @relation("ProductSaleCreatedBy")
+  productSalesCancelled      ProductSale[]                @relation("ProductSaleCancelledBy")
+  subscriptionPayments       SubscriptionPayment[]
+  cashOpeningBalances        CashOpeningBalance[]
 
   // Parciais: um registro excluído logicamente não bloqueia o reuso do valor.
   @@unique([email], where: raw("\"deletedAt\" IS NULL"))
@@ -243,6 +246,9 @@ model Company {
   agendaBlocks          AgendaBlock[]
   portalAccessLinks     PortalAccessLink[]
   cashOpeningBalance    CashOpeningBalance?
+  clubs                 Club[]
+  clubSubscriptions     ClubSubscription[]
+  clubSettings          ClubSettings?
 
   @@map("companies")
 }
@@ -307,6 +313,7 @@ model People {
   clientPlans                 ClientPlan[]
   // Vendas de produto em que a pessoa é o cliente.
   productSales                ProductSale[]
+  clubSubscriptions           ClubSubscription[]
   users                       User[]
   anamnesesAsClient           Anamnesis[]            @relation("AnamnesisClient")
   anamnesisImagesAsClient     AnamnesisImage[]       @relation("AnamnesisImageClient")
@@ -457,7 +464,7 @@ model Service {
   updatedAt       DateTime?
   deletedAt       DateTime?
 
-  company               Company                @relation(fields: [companyId], references: [id])
+  company               Company                  @relation(fields: [companyId], references: [id])
   appointments          Appointment[]
   recurringAppointments RecurringAppointment[]
   planItems             PlanItem[]
@@ -466,6 +473,8 @@ model Service {
   // Profissionais que atendem o serviço (o portal só mostra serviço com ao menos um).
   professionals         ServiceProfessional[]
   commissions           Commission[]
+  clubBenefits          ClubBenefitService[]
+  clubTermBenefits      ClubTermBenefitService[]
 
   @@unique([companyId, name], where: raw("\"deletedAt\" IS NULL"))
   @@index([companyId])
@@ -508,6 +517,7 @@ model Appointment {
   anamnesisEntries     AnamnesisEntry[]
   recurringAppointment RecurringAppointment? @relation(fields: [recurringAppointmentId], references: [id])
   classSession         ClassSession?         @relation(fields: [classSessionId], references: [id])
+  clubUsage            ClubUsage?
 
   @@index([companyId, startAt])
   @@index([professionalId, startAt])
@@ -707,36 +717,41 @@ model PaymentMethod {
 }
 
 model Payment {
-  id              String        @id @default(uuid())
+  id                 String        @id @default(uuid())
   // A empresa fica no próprio pagamento: os de plano não têm agendamento.
-  companyId       String
+  companyId          String
   // Um pagamento é de um agendamento ou de uma contratação de plano, nunca dos dois.
-  appointmentId   String?
-  clientPlanId    String?
+  appointmentId      String?
+  clientPlanId       String?
   // Terceira origem: a venda de produtos (protegida; muda só pela venda).
-  productSaleId   String?       @unique
-  amount          Decimal       @db.Decimal(10, 2)
+  productSaleId      String?       @unique
+  // Quarta origem: a assinatura do clube (a mensalidade ou o prazo adiantado).
+  clubSubscriptionId String?
+  amount             Decimal       @db.Decimal(10, 2)
   // Vencimento pelo calendário, opcional. Em agendamentos de recorrência, acompanha a data do agendamento.
-  dueDate         DateTime?     @db.Date
+  dueDate            DateTime?     @db.Date
   // Preenchido apenas quando o pagamento está PAID.
-  paidAt          DateTime?
+  paidAt             DateTime?
   // Opcional enquanto PENDING: o método é informado na baixa para PAID.
-  paymentMethodId String?
-  status          PaymentStatus @default(PENDING)
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime?
-  deletedAt       DateTime?
+  paymentMethodId    String?
+  status             PaymentStatus @default(PENDING)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime?
+  deletedAt          DateTime?
 
-  company       Company        @relation(fields: [companyId], references: [id])
-  appointment   Appointment?   @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
-  clientPlan    ClientPlan?    @relation(fields: [clientPlanId], references: [id], onDelete: Restrict)
-  productSale   ProductSale?   @relation(fields: [productSaleId], references: [id], onDelete: Restrict)
-  paymentMethod PaymentMethod? @relation(fields: [paymentMethodId], references: [id], onDelete: Restrict)
+  company          Company           @relation(fields: [companyId], references: [id])
+  appointment      Appointment?      @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+  clientPlan       ClientPlan?       @relation(fields: [clientPlanId], references: [id], onDelete: Restrict)
+  productSale      ProductSale?      @relation(fields: [productSaleId], references: [id], onDelete: Restrict)
+  paymentMethod    PaymentMethod?    @relation(fields: [paymentMethodId], references: [id], onDelete: Restrict)
+  clubSubscription ClubSubscription? @relation(fields: [clubSubscriptionId], references: [id], onDelete: Restrict)
+  clubCycles       ClubCycle[]
 
   // Parcial: um pagamento excluído libera o agendamento para um novo pagamento.
   @@unique([appointmentId], where: raw("\"deletedAt\" IS NULL"))
   @@index([companyId])
   @@index([clientPlanId])
+  @@index([clubSubscriptionId])
   @@index([paymentMethodId])
   @@map("payments")
 }
@@ -2140,4 +2155,247 @@ model BackgroundJob {
 
   @@index([status, runAt])
   @@map("background_jobs")
+}
+
+// ---------------------------------------------------------------------------
+// Clube de Assinaturas (docs/business-rules/clube.md): o cliente paga um valor
+// recorrente e usa os créditos quando quiser. Diferente do pacote (Plan), que
+// marca todas as sessões na contratação.
+// ---------------------------------------------------------------------------
+
+// MONTHLY: mensal, sem prazo. UPFRONT: o prazo inteiro num pagamento só.
+enum ClubBilling {
+  MONTHLY
+  UPFRONT
+}
+
+// Janela em que a quantidade do benefício se renova: semana (segunda a domingo)
+// ou mês da assinatura (do dia da entrada à véspera do mês seguinte).
+enum ClubBenefitPeriod {
+  WEEK
+  MONTH
+}
+
+// O que a empresa oferece hoje. Mudar aqui não mexe em quem já assina: a
+// assinatura guarda a própria cópia (ClubTerm).
+model Club {
+  id                String    @id @default(uuid())
+  companyId         String
+  name              String
+  normalizedName    String
+  description       String?
+  // Dias da semana em que o clube vale (ao menos um; CHECK na migração).
+  weekDays          WeekDay[]
+  // Percentual da comissão normal pago nos atendimentos do clube (100 = igual).
+  commissionPercent Decimal   @default(100) @db.Decimal(5, 2)
+  showInApp         Boolean   @default(true)
+  isActive          Boolean   @default(true)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime?
+
+  company  Company       @relation(fields: [companyId], references: [id])
+  benefits ClubBenefit[]
+  prices   ClubPrice[]
+  terms    ClubTerm[]
+
+  @@unique([companyId, name])
+  @@map("clubs")
+}
+
+// Ex.: "Corte: 4 por mês". allServices: vale para qualquer serviço da empresa,
+// inclusive os cadastrados depois; senão, os da lista dividem a quantidade.
+model ClubBenefit {
+  id          String            @id @default(uuid())
+  clubId      String
+  allServices Boolean           @default(false)
+  // Vazio = à vontade.
+  quantity    Int?
+  period      ClubBenefitPeriod @default(MONTH)
+  position    Int
+
+  club     Club                 @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  services ClubBenefitService[]
+
+  @@index([clubId])
+  @@map("club_benefits")
+}
+
+model ClubBenefitService {
+  benefitId String
+  serviceId String
+
+  benefit ClubBenefit @relation(fields: [benefitId], references: [id], onDelete: Cascade)
+  service Service     @relation(fields: [serviceId], references: [id])
+
+  @@id([benefitId, serviceId])
+  @@index([serviceId])
+  @@map("club_benefit_services")
+}
+
+model ClubPrice {
+  id           String      @id @default(uuid())
+  clubId       String
+  billing      ClubBilling
+  // 1 no mensal; no adiantado, os meses do prazo (2 a 24; CHECK na migração).
+  months       Int
+  // Valor por mês; o adiantado cobra este valor vezes os meses.
+  monthlyPrice Decimal     @db.Decimal(10, 2)
+
+  club Club @relation(fields: [clubId], references: [id], onDelete: Cascade)
+
+  @@unique([clubId, months])
+  @@map("club_prices")
+}
+
+model ClubSubscription {
+  id            String    @id @default(uuid())
+  companyId     String
+  clientId      String
+  // Dia da entrada: define o dia em que o mês da assinatura se renova.
+  startDate     DateTime  @db.Date
+  // Último dia de uso, quando já se sabe: fim do prazo adiantado ou do
+  // cancelamento. Vazio no mensal em andamento.
+  endDate       DateTime? @db.Date
+  // Encerrada de fato: libera o cliente para uma nova assinatura.
+  endedAt       DateTime?
+  cancelledAt   DateTime?
+  cancelledById String?
+  // Devolução combinada no cancelamento do adiantado (feita fora do Orari).
+  refundAmount  Decimal?  @db.Decimal(10, 2)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime?
+
+  company     Company     @relation(fields: [companyId], references: [id])
+  client      People      @relation(fields: [clientId], references: [id])
+  cancelledBy User?       @relation("ClubSubscriptionCancelledBy", fields: [cancelledById], references: [id])
+  terms       ClubTerm[]
+  cycles      ClubCycle[]
+  usages      ClubUsage[]
+  payments    Payment[]
+
+  // Um clube por vez: só uma assinatura não encerrada por cliente.
+  @@unique([clientId], where: raw("\"endedAt\" IS NULL"))
+  @@index([companyId, endedAt])
+  @@index([clientId])
+  @@map("club_subscriptions")
+}
+
+// O que foi contratado, congelado. Reajuste e troca de clube criam outra versão
+// com início futuro: numa data vale a de maior validFrom que não passe dela.
+model ClubTerm {
+  id                String      @id @default(uuid())
+  subscriptionId    String
+  clubId            String
+  validFrom         DateTime    @db.Date
+  billing           ClubBilling
+  months            Int
+  monthlyPrice      Decimal     @db.Decimal(10, 2)
+  // Preço do mensal na contratação do adiantado: base da devolução sugerida.
+  // Vazio se o clube não oferecia o mensal.
+  fullMonthlyPrice  Decimal?    @db.Decimal(10, 2)
+  weekDays          WeekDay[]
+  commissionPercent Decimal     @db.Decimal(5, 2)
+  createdAt         DateTime    @default(now())
+
+  subscription ClubSubscription  @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  club         Club              @relation(fields: [clubId], references: [id])
+  benefits     ClubTermBenefit[]
+  cycles       ClubCycle[]
+
+  @@unique([subscriptionId, validFrom])
+  @@index([clubId])
+  @@map("club_terms")
+}
+
+model ClubTermBenefit {
+  id          String            @id @default(uuid())
+  termId      String
+  allServices Boolean           @default(false)
+  quantity    Int?
+  period      ClubBenefitPeriod @default(MONTH)
+  position    Int
+
+  term     ClubTerm                 @relation(fields: [termId], references: [id], onDelete: Cascade)
+  services ClubTermBenefitService[]
+  usages   ClubUsage[]
+
+  @@index([termId])
+  @@map("club_term_benefits")
+}
+
+model ClubTermBenefitService {
+  benefitId String
+  serviceId String
+
+  benefit ClubTermBenefit @relation(fields: [benefitId], references: [id], onDelete: Cascade)
+  service Service         @relation(fields: [serviceId], references: [id])
+
+  @@id([benefitId, serviceId])
+  @@index([serviceId])
+  @@map("club_term_benefit_services")
+}
+
+// Um mês da assinatura. A chave única impede o job de gerar o mesmo mês (e a
+// mesma mensalidade) duas vezes.
+model ClubCycle {
+  id             String   @id @default(uuid())
+  subscriptionId String
+  termId         String
+  startDate      DateTime @db.Date
+  endDate        DateTime @db.Date
+  // Mensal: a mensalidade deste mês. Adiantado: o mesmo pagamento em todos.
+  paymentId      String?
+  createdAt      DateTime @default(now())
+
+  subscription ClubSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  term         ClubTerm         @relation(fields: [termId], references: [id])
+  payment      Payment?         @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@unique([subscriptionId, startDate])
+  @@index([termId])
+  @@index([paymentId])
+  @@map("club_cycles")
+}
+
+// Atendimento feito pelo clube. Não guarda "reservado" nem "gasto": isso sai do
+// status do agendamento (cancelado devolve sozinho; falta e concluído gastam).
+model ClubUsage {
+  id                String    @id @default(uuid())
+  subscriptionId    String
+  appointmentId     String    @unique
+  // Vazio quando foi liberado fora da regra: não gasta saldo.
+  benefitId         String?
+  // Primeiro dia da semana ou do mês da assinatura em que o crédito conta.
+  periodStart       DateTime? @db.Date
+  // Percentual da comissão do clube quando o atendimento foi marcado.
+  commissionPercent Decimal   @db.Decimal(5, 2)
+  // "Liberar pelo clube": quem autorizou.
+  releasedById      String?
+  // Crédito de uma falta devolvido pelo administrador.
+  returnedAt        DateTime?
+  returnedById      String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime?
+
+  subscription ClubSubscription @relation(fields: [subscriptionId], references: [id])
+  appointment  Appointment      @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+  benefit      ClubTermBenefit? @relation(fields: [benefitId], references: [id], onDelete: Restrict)
+  releasedBy   User?            @relation("ClubUsageReleasedBy", fields: [releasedById], references: [id])
+  returnedBy   User?            @relation("ClubUsageReturnedBy", fields: [returnedById], references: [id])
+
+  @@index([subscriptionId, benefitId, periodStart])
+  @@index([benefitId])
+  @@map("club_usages")
+}
+
+// Sem linha, valem os padrões (tolerância de 5 dias).
+model ClubSettings {
+  companyId     String    @id
+  // Dias de atraso da mensalidade até o clube ficar suspenso.
+  toleranceDays Int       @default(5)
+  updatedAt     DateTime?
+
+  company Company @relation(fields: [companyId], references: [id])
+
+  @@map("club_settings")
 }

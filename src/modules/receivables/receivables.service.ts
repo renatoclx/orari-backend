@@ -190,6 +190,7 @@ export class ReceivablesService {
           appointment: { select: { clientId: true } },
           clientPlan: { select: { clientId: true } },
           productSale: { select: { clientId: true } },
+          clubSubscription: { select: { clientId: true } },
         },
       }),
       this.prisma.payment.findMany({
@@ -229,7 +230,8 @@ export class ReceivablesService {
         (row) =>
           row.appointment?.clientId ??
           row.clientPlan?.clientId ??
-          row.productSale?.clientId,
+          row.productSale?.clientId ??
+          row.clubSubscription?.clientId,
       ),
     );
     const due = sum(dueInPeriod);
@@ -280,6 +282,7 @@ export class ReceivablesService {
         appointment: { select: { client: clientSelect } },
         clientPlan: { select: { client: clientSelect } },
         productSale: { select: { client: clientSelect } },
+        clubSubscription: { select: { client: clientSelect } },
       },
     });
 
@@ -291,7 +294,8 @@ export class ReceivablesService {
     for (const row of overdue) {
       const client = (row.appointment?.client ??
         row.clientPlan?.client ??
-        row.productSale?.client)!;
+        row.productSale?.client ??
+        row.clubSubscription?.client)!;
       const current = byClient.get(client.id);
       if (current) {
         current.amount = current.amount.plus(row.amount);

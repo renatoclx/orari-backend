@@ -18,6 +18,7 @@ export const FEATURE_KEYS = [
   "services",
   "plans",
   "contracts",
+  "club",
   "tabs",
   "payments",
   "payment-methods",
@@ -84,6 +85,12 @@ export const FEATURE_CATALOG: readonly FeatureDefinition[] = [
   { key: "services", actions: ALL },
   { key: "plans", actions: ALL },
   { key: "contracts", actions: ALL, requiresView: BASE_REGISTRIES },
+  // Clube de Assinaturas: clubes e assinantes. Vem em todos os segmentos.
+  {
+    key: "club",
+    actions: ALL,
+    requiresView: ["clients", "services", "appointments"],
+  },
   { key: "tabs", actions: ALL, requiresView: BASE_REGISTRIES },
   { key: "payments", actions: ALL },
   { key: "payment-methods", actions: ALL },

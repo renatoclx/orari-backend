@@ -173,6 +173,7 @@ describe("PaymentCheckoutService", () => {
             },
             { appointmentsAsClient: { some: { payment: { is: paidToday } } } },
             { clientPlans: { some: { payments: { some: paidToday } } } },
+            { clubSubscriptions: { some: { payments: { some: paidToday } } } },
             // Comprou hoje (venda não cancelada) ou pagou hoje uma venda.
             {
               productSales: {
@@ -494,6 +495,37 @@ describe("PaymentCheckoutService", () => {
         expect(checkout.todayPending).toBe("50.00");
         expect(checkout.previousPending).toBe("30.00");
       });
+    });
+
+    it("deve mostrar a mensalidade do clube nos anteriores, com o clube e o período", async () => {
+      setup({
+        payments: [
+          charge("p-club", {
+            clubSubscriptionId: "cs1",
+            clubSubscription: { id: "cs1", clientId: "c1" },
+            clubCycles: [
+              {
+                startDate: new Date("2026-10-08"),
+                endDate: new Date("2026-11-07"),
+                term: { billing: "MONTHLY", club: { name: "Clube Flex" } },
+              },
+            ],
+            amount: new Decimal("150"),
+            dueDate: new Date("2026-10-08"),
+          }),
+        ],
+      });
+
+      const { items } = await run();
+
+      expect(items[0].previousPayments[0].clubSubscription).toEqual({
+        id: "cs1",
+        clubName: "Clube Flex",
+        billing: "MONTHLY",
+        from: new Date("2026-10-08"),
+        to: new Date("2026-11-07"),
+      });
+      expect(items[0].previousPending).toBe("150.00");
     });
 
     describe("totais", () => {

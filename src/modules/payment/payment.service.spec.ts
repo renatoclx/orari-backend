@@ -350,7 +350,7 @@ describe("PaymentService", () => {
       });
     });
 
-    it("deve trazer a origem do pagamento (atendimento, plano ou venda)", async () => {
+    it("deve trazer a origem do pagamento (atendimento, plano, venda ou clube)", async () => {
       await paymentService.findAll({ page: 1, limit: 10 }, COMPANY_ID);
 
       const [{ include }] = prismaMock.payment.findMany.mock.calls[0] as [
@@ -361,6 +361,8 @@ describe("PaymentService", () => {
         "appointment",
         "clientPlan",
         "productSale",
+        "clubSubscription",
+        "clubCycles",
       ]);
     });
 
@@ -415,6 +417,45 @@ describe("PaymentService", () => {
         billingType: "MONTHLY",
         plan: { id: "pl1", name: "Pacote" },
       });
+    });
+
+    it("deve levar o cliente e o período da assinatura do clube para o pagamento", async () => {
+      const month = (startDate: string, endDate: string) => ({
+        startDate: new Date(startDate),
+        endDate: new Date(endDate),
+        term: { billing: "UPFRONT", club: { name: "Clube Gold" } },
+      });
+      prismaMock.payment.findMany.mockResolvedValue([
+        {
+          ...payment,
+          id: "p-club",
+          paymentMethod: null,
+          appointment: null,
+          clientPlan: null,
+          productSale: null,
+          clubSubscription: { id: "cs1", client: { id: "c3", name: "Caio" } },
+          // Adiantado: um pagamento só para todos os meses do prazo.
+          clubCycles: [
+            month("2026-10-10", "2026-11-09"),
+            month("2026-11-10", "2026-12-09"),
+          ],
+        },
+      ]);
+
+      const { items } = await paymentService.findAll(
+        { page: 1, limit: 10 },
+        COMPANY_ID,
+      );
+
+      expect(items[0].client).toEqual({ id: "c3", name: "Caio" });
+      expect(items[0].clubSubscription).toEqual({
+        id: "cs1",
+        clubName: "Clube Gold",
+        billing: "UPFRONT",
+        from: new Date("2026-10-10"),
+        to: new Date("2026-12-09"),
+      });
+      expect(items[0]).not.toHaveProperty("clubCycles");
     });
 
     it("deve combinar os filtros de status e atraso", async () => {
@@ -474,6 +515,7 @@ describe("PaymentService", () => {
             { appointment: { clientId: "client-1" } },
             { clientPlan: { clientId: "client-1" } },
             { productSale: { clientId: "client-1" } },
+            { clubSubscription: { clientId: "client-1" } },
           ],
         },
       ]);
@@ -1290,6 +1332,7 @@ describe("PaymentService", () => {
             { appointment: { clientId: "client-1" } },
             { clientPlan: { clientId: "client-1" } },
             { productSale: { clientId: "client-1" } },
+            { clubSubscription: { clientId: "client-1" } },
           ],
         });
       }
