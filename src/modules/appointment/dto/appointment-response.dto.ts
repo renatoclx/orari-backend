@@ -30,6 +30,14 @@ export class AppointmentOriginDto {
   clientPlanId!: string | null;
 }
 
+/** Atendimento pelo clube: não gera cobrança. */
+export class AppointmentClubDto {
+  /** Quem liberou fora da regra; nulo quando usou o crédito. */
+  releasedById!: string | null;
+  /** Crédito da falta devolvido. */
+  returnedAt!: Date | null;
+}
+
 export class AppointmentResponseDto {
   id!: string;
   companyId!: string;
@@ -56,6 +64,7 @@ export class AppointmentResponseDto {
   cancelReason!: AppointmentCancelReason | null;
   createdAt!: Date;
   updatedAt!: Date | null;
+  clubUsage!: AppointmentClubDto | null;
   /** Mesmo que a pessoa tenha sido excluída depois, o nome continua aqui. */
   client!: AppointmentPersonDto;
   professional!: AppointmentPersonDto;

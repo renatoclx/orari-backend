@@ -1,31 +1,10 @@
 import { PayableStatus } from "../../../generated/prisma/enums";
 import type { Prisma } from "../../../generated/prisma/client";
 import type { Decimal } from "../../../generated/prisma/internal/prismaNamespace";
-import { normalizeForSearch } from "../../common/text/normalize-for-search";
+import { automaticCategoryId } from "./automatic-category";
 
 // A categoria das contas geradas pela comissão (semeada em toda empresa).
 const COMMISSION_CATEGORY = "Comissões";
-
-/**
- * A categoria "Comissões" ativa da empresa. Se foi renomeada ou inativada,
- * é criada de novo: a conta da comissão sempre tem para onde ir.
- */
-async function commissionCategoryId(
-  tx: Prisma.TransactionClient,
-  companyId: string,
-): Promise<string> {
-  const normalizedName = normalizeForSearch(COMMISSION_CATEGORY);
-  const found = await tx.expenseCategory.findFirst({
-    where: { companyId, normalizedName, deletedAt: null },
-    select: { id: true },
-  });
-  if (found) return found.id;
-  const created = await tx.expenseCategory.create({
-    data: { companyId, name: COMMISSION_CATEGORY, normalizedName },
-    select: { id: true },
-  });
-  return created.id;
-}
 
 /**
  * Lança no Contas a pagar a saída de dinheiro da comissão (fechamento ou
@@ -51,7 +30,11 @@ export async function createCommissionPayable(
     data: {
       ...rest,
       payeeId: professionalId,
-      categoryId: await commissionCategoryId(tx, data.companyId),
+      categoryId: await automaticCategoryId(
+        tx,
+        data.companyId,
+        COMMISSION_CATEGORY,
+      ),
       dueDate: paidAt,
       paidAt,
       status: PayableStatus.PAID,

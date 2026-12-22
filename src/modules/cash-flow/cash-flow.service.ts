@@ -54,16 +54,20 @@ const shiftMonth = (month: string, delta: number) => {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
 };
 
-// Mesma regra do Relatório financeiro: pacote, venda de produtos ou atendimento.
+// Mesma regra do Relatório financeiro: pacote, venda de produtos,
+// clube ou atendimento.
 const originOf = (row: {
   clientPlanId: string | null;
   productSaleId: string | null;
+  clubSubscriptionId: string | null;
 }): InflowOrigin =>
   row.clientPlanId
     ? "packages"
     : row.productSaleId
       ? "products"
-      : "appointments";
+      : row.clubSubscriptionId
+        ? "clubs"
+        : "appointments";
 
 const sumOf = (value: Decimal | null) => value ?? new Decimal(0);
 
@@ -128,6 +132,7 @@ export class CashFlowService {
           amount: true,
           clientPlanId: true,
           productSaleId: true,
+          clubSubscriptionId: true,
         },
       }),
       this.prisma.payment.findMany({
@@ -142,6 +147,7 @@ export class CashFlowService {
           amount: true,
           clientPlanId: true,
           productSaleId: true,
+          clubSubscriptionId: true,
         },
       }),
       this.prisma.payable.findMany({

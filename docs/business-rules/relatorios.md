@@ -63,7 +63,7 @@
 
 - Relatório só de leitura, só do **ADMIN**, da empresa toda: o que **entrou no caixa**. Complementa o Contas a receber (o que falta receber) e os Rankings (o faturado pelos atendimentos).
 - Base: pagamentos `PAID`, não excluídos, pela **data do pagamento** (`paidAt`) no período, no fuso da empresa (padrão: o mês atual). Filtro opcional por método de pagamento (`paymentMethodId`; de outra empresa: 404).
-- `GET /financial-report?from=&to=&paymentMethodId=`: `received` (total), `appointments`, `packages` e `products` (pela origem: pagamento de atendimento, de contratação ou de venda de produtos, desde 2026-11-11), `series` (por dia até 62 dias, senão por semana, separando atendimentos, pacotes e produtos) e `byMethod` (valor, quantidade e `share`, do maior para o menor; pagamento sem método fica numa linha com `id` null).
+- `GET /financial-report?from=&to=&paymentMethodId=`: `received` (total), `appointments`, `packages`, `products` e `clubs` (pela origem: pagamento de atendimento, de contratação, de venda de produtos, desde 2026-11-11, ou do clube, desde 2026-12-22), `series` (por dia até 62 dias, senão por semana, separando atendimentos, pacotes e produtos) e `byMethod` (valor, quantidade e `share`, do maior para o menor; pagamento sem método fica numa linha com `id` null).
 - `GET /financial-report/payments` (paginado, mesmos filtros): o extrato, do pagamento mais recente para o mais antigo, com data, valor, origem (`appointment`, `package` ou `product`), descrição (serviço do atendimento, nome do pacote ou os produtos vendidos, ex.: "Sérum, Faixa (2)"), cliente e método.
 
 ## Relatório de pacotes

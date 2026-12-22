@@ -100,11 +100,12 @@ const CLIENT_LINKS = {
   recurringAsClient: true,
   clientPlans: true,
   productSales: true,
+  clubSubscriptions: true,
   anamnesesAsClient: true,
 } as const;
 
 const LINKED_CLIENT =
-  "O cliente tem agendamentos, recorrências, pacotes, vendas ou fichas registradas: ele pode ficar inativo, mas não pode ser excluído";
+  "O cliente tem agendamentos, recorrências, pacotes, clubes, vendas ou fichas registradas: ele pode ficar inativo, mas não pode ser excluído";
 
 type ClientLinkCounts = Record<keyof typeof CLIENT_LINKS, number>;
 

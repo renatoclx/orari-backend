@@ -22,6 +22,7 @@ As entidades estão divididas pelas mesmas áreas das regras de negócio.
 | [`agenda.md`](agenda.md)                           | BusinessHours, AgendaBlock, Appointments                                                                             |
 | [`recorrencias.md`](recorrencias.md)               | RecurringAppointment, RecurringDays                                                                                  |
 | [`planos.md`](planos.md)                           | Plan, PlanItem, PlanPeriod, ClientPlan                                                                               |
+| [`clube.md`](clube.md)                             | Club, ClubBenefit, ClubPrice, ClubSubscription, ClubTerm, ClubCycle, ClubUsage, ClubSettings                         |
 | [`pagamentos.md`](pagamentos.md)                   | PaymentMethod, Payment                                                                                               |
 | [`turmas.md`](turmas.md)                           | ClassGroup, ClassGroupDay, ClassSession                                                                              |
 | [`anamnese.md`](anamnese.md)                       | Anamnese, AnamnesisTemplate, AnamnesisTemplateVersion, AnamnesisQuestion, Anamnesis, AnamnesisEntry, AnamnesisAnswer |

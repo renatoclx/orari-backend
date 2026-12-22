@@ -104,6 +104,33 @@ describe("CashFlowService", () => {
     expect(result.periods[0].period).toBe("2026-01");
   });
 
+  it("mensalidade do clube entra como Clube, e não como atendimento", async () => {
+    prismaMock.payment.findMany.mockImplementation(
+      ({ where }: { where: Where }) =>
+        where.status === "PAID"
+          ? [
+              {
+                paidAt: new Date("2026-12-02T15:00:00.000Z"),
+                amount: new Decimal(150),
+                clientPlanId: null,
+                productSaleId: null,
+                clubSubscriptionId: "cs-1",
+              },
+            ]
+          : [],
+    );
+
+    const result = await service.report(
+      { view: "day", month: "2026-12" },
+      "c-1",
+      NOW,
+    );
+
+    const day = result.periods.find((p) => p.period === "2026-12-02")!;
+    expect(day.inflows.clubs.realized).toBe("150.00");
+    expect(day.inflows.appointments.realized).toBe("0.00");
+  });
+
   it("mês futuro carrega o previsto até o início do intervalo", async () => {
     prismaMock.cashOpeningBalance.findUnique.mockResolvedValue({
       companyId: "c-1",

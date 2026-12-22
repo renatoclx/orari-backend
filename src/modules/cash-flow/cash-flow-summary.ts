@@ -4,9 +4,14 @@ import { Decimal } from "../../../generated/prisma/internal/prismaNamespace";
 export type CashFlowView = "day" | "month";
 
 /** De onde veio a entrada (mesma regra do Relatório financeiro). */
-export type InflowOrigin = "appointments" | "packages" | "products";
+export type InflowOrigin = "appointments" | "packages" | "products" | "clubs";
 
-const ORIGINS: InflowOrigin[] = ["appointments", "packages", "products"];
+const ORIGINS: InflowOrigin[] = [
+  "appointments",
+  "packages",
+  "products",
+  "clubs",
+];
 
 /** Lançamento já no dia do calendário da empresa ("aaaa-mm-dd"). */
 export interface DatedAmount {

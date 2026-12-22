@@ -2,11 +2,14 @@ import { Type } from "class-transformer";
 import {
   IsBoolean,
   IsDate,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
 } from "class-validator";
+
+import { CLUB_CHOICES, type ClubChoice } from "../../club/club-usage.service";
 
 // A empresa vem do usuário autenticado. O fim (endAt) é calculado pela duração
 // do serviço, por isso não é aceito no payload.
@@ -37,4 +40,12 @@ export class CreateAppointmentDto {
   @IsOptional()
   @IsBoolean()
   overBooking?: boolean;
+
+  /**
+   * Cliente do clube: usar o crédito (USE), cobrar à parte (CHARGE) ou liberar
+   * fora da regra (RELEASE, só o ADMIN). Sem escolha, usa se estiver coberto.
+   */
+  @IsOptional()
+  @IsIn(CLUB_CHOICES)
+  club?: ClubChoice;
 }

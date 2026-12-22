@@ -1,3 +1,4 @@
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import {
   BadRequestException,
   ConflictException,
@@ -20,11 +21,17 @@ import { PaymentMethodService } from "../payment-method/payment-method.service";
 import { FindCheckoutsQueryDto } from "./dto/find-checkouts-query.dto";
 import { SettleCheckoutDto } from "./dto/settle-checkout.dto";
 import {
+  announceClubPayments,
+  CLUB_APPOINTMENT_NOT_CHARGED,
+  type ClubPaymentOrigin,
+  clubCycleSelect,
+  clubTermSelect,
   ensurePaidAtIsNotFuture,
   isOverdue,
   mapUniqueViolation,
   saleItemsSelect,
   sumAmounts,
+  toClubOrigin,
 } from "./payment-rules";
 
 // Atendimentos que dão comanda ao cliente no dia: cancelado e não comparecimento ficam de fora.
@@ -45,6 +52,8 @@ const checkoutAppointmentSelect = {
   service: { select: { id: true, name: true, price: true } },
   professional: { select: { id: true, name: true } },
   recurringAppointment: { select: { clientPlanId: true } },
+  // Pelo clube: aparece sem valor (já está na mensalidade).
+  clubUsage: { select: { releasedById: true } },
 } satisfies Prisma.AppointmentSelect;
 
 // Pagamento anterior: a origem identifica o atendimento ou a contratação.
@@ -75,6 +84,9 @@ const previousPaymentInclude = {
       items: saleItemsSelect,
     },
   },
+  clubSubscription: { select: { id: true, clientId: true } },
+  clubCycles: clubCycleSelect,
+  clubTerm: clubTermSelect,
 } satisfies Prisma.PaymentInclude;
 
 // Venda de hoje na comanda: itens e o pagamento (só as não canceladas).
@@ -129,6 +141,7 @@ export type CheckoutPreviousPayment = CheckoutPayment & {
     NonNullable<PreviousPaymentRow["productSale"]>,
     "clientId"
   > | null;
+  clubSubscription: ClubPaymentOrigin | null;
 };
 
 // Venda de produtos de hoje, com o pagamento dela.
@@ -162,6 +175,7 @@ export class PaymentCheckoutService {
     private readonly prisma: PrismaService,
     private readonly paymentMethodService: PaymentMethodService,
     private readonly companyService: CompanyService,
+    private readonly events: EventEmitter2,
   ) {}
 
   /**
@@ -204,6 +218,8 @@ export class PaymentCheckoutService {
         },
         { appointmentsAsClient: { some: { payment: { is: paidToday } } } },
         { clientPlans: { some: { payments: { some: paidToday } } } },
+        // Mensalidade do clube paga hoje, mesmo sem atendimento.
+        { clubSubscriptions: { some: { payments: { some: paidToday } } } },
         // Comprou hoje (venda não cancelada) ou pagou hoje uma venda.
         {
           productSales: {
@@ -265,6 +281,7 @@ export class PaymentCheckoutService {
               { appointment: { clientId: { in: pageIds } } },
               { clientPlan: { clientId: { in: pageIds } } },
               { productSale: { clientId: { in: pageIds } } },
+              { clubSubscription: { clientId: { in: pageIds } } },
             ],
           },
           {
@@ -313,7 +330,8 @@ export class PaymentCheckoutService {
       (payment) =>
         (payment.appointment?.clientId ??
           payment.clientPlan?.clientId ??
-          payment.productSale?.clientId)!,
+          payment.productSale?.clientId ??
+          payment.clubSubscription?.clientId)!,
     );
     const salesByClient = this.groupBy(sales, (sale) => sale.clientId);
 
@@ -331,6 +349,7 @@ export class PaymentCheckoutService {
             recurringAppointmentId: appointment.recurringAppointmentId,
             clientPlanId:
               appointment.recurringAppointment?.clientPlanId ?? null,
+            clubUsage: appointment.clubUsage,
             payment: payment ? this.toCheckoutPayment(payment, today) : null,
           };
         },
@@ -404,7 +423,8 @@ export class PaymentCheckoutService {
     }
     const timeZone = await this.companyService.getTimeZone(companyId);
 
-    return this.prisma.$transaction(async (tx) => {
+    let clubSubscriptionIds: (string | null)[] = [];
+    const result = await this.prisma.$transaction(async (tx) => {
       const payments =
         paymentIds.length > 0
           ? await tx.payment.findMany({
@@ -414,9 +434,12 @@ export class PaymentCheckoutService {
                 appointment: { select: { clientId: true } },
                 clientPlan: { select: { clientId: true } },
                 productSale: { select: { clientId: true } },
+                clubSubscriptionId: true,
+                clubSubscription: { select: { clientId: true } },
               },
             })
           : [];
+      clubSubscriptionIds = payments.map((p) => p.clubSubscriptionId);
       if (payments.length !== paymentIds.length) {
         throw new NotFoundException("Pagamento não encontrado");
       }
@@ -431,6 +454,7 @@ export class PaymentCheckoutService {
                 status: true,
                 service: { select: { price: true } },
                 recurringAppointment: { select: { clientPlanId: true } },
+                clubUsage: { select: { id: true } },
                 payment: { select: { deletedAt: true } },
               },
             })
@@ -453,7 +477,8 @@ export class PaymentCheckoutService {
           (payment) =>
             payment.appointment?.clientId ??
             payment.clientPlan?.clientId ??
-            payment.productSale?.clientId,
+            payment.productSale?.clientId ??
+            payment.clubSubscription?.clientId,
         ),
         ...appointments.map((appointment) => appointment.clientId),
       ]);
@@ -513,6 +538,9 @@ export class PaymentCheckoutService {
 
       return { settled: count + created };
     });
+    // A baixa começa o adiantado e reativa o suspenso na hora.
+    await announceClubPayments(this.events, clubSubscriptionIds);
+    return result;
   }
 
   /**
@@ -525,6 +553,7 @@ export class PaymentCheckoutService {
       status: AppointmentStatus;
       service: { price: Decimal | null };
       recurringAppointment: { clientPlanId: string | null } | null;
+      clubUsage: { id: string } | null;
       payment: { deletedAt: Date | null } | null;
     }[],
   ) {
@@ -541,6 +570,9 @@ export class PaymentCheckoutService {
         throw new ConflictException(
           "Sessão de pacote não recebe pagamento próprio: ela é cobrada pela contratação",
         );
+      }
+      if (appointment.clubUsage) {
+        throw new ConflictException(CLUB_APPOINTMENT_NOT_CHARGED);
       }
       if (appointment.payment && appointment.payment.deletedAt === null) {
         throw new ConflictException("Este agendamento já possui um pagamento");
@@ -603,10 +635,17 @@ export class PaymentCheckoutService {
     payment: PreviousPaymentRow,
     today: Date,
   ): CheckoutPreviousPayment {
-    const { appointment, clientPlan, productSale } = payment;
+    const { appointment, clientPlan, productSale, clubSubscription } = payment;
 
     return {
       ...this.toCheckoutPayment(payment, today),
+      clubSubscription: clubSubscription
+        ? toClubOrigin(
+            clubSubscription.id,
+            payment.clubCycles,
+            payment.clubTerm,
+          )
+        : null,
       productSale: productSale
         ? {
             id: productSale.id,

@@ -37,6 +37,11 @@ import { CityController } from "../../src/modules/city/city.controller";
 import { ClassGroupController } from "../../src/modules/class-group/class-group.controller";
 import { ClassSessionController } from "../../src/modules/class-group/class-session.controller";
 import { ClientPlanController } from "../../src/modules/client-plan/client-plan.controller";
+import {
+  ClubController,
+  ClubSettingsController,
+  ClubSubscriptionController,
+} from "../../src/modules/club/club.controller";
 import { CompanyController } from "../../src/modules/company/company.controller";
 import { CompanyService } from "../../src/modules/company/company.service";
 import { ContactController } from "../../src/modules/contact/contact.controller";
@@ -75,6 +80,9 @@ export const CONTROLLERS: Type<unknown>[] = [
   ClassGroupController,
   ClassSessionController,
   ClientPlanController,
+  ClubController,
+  ClubSubscriptionController,
+  ClubSettingsController,
   CompanyController,
   ContactController,
   NotificationController,

@@ -16,6 +16,7 @@ import {
 import type { AuthenticatedUser } from "../../common/interfaces/authenticated-user.interface";
 import { PaginatedResult } from "../../common/interfaces/paginated-result.interface";
 import { localDateOf } from "../../common/time/time-zone";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import { PrismaService } from "../../prisma/prisma.service";
 import {
   AppointmentService,
@@ -34,10 +35,16 @@ import { SummaryPaymentsQueryDto } from "./dto/summary-payments-query.dto";
 import { SettlePaymentsDto } from "./dto/settle-payments.dto";
 import { UpdatePaymentDto } from "./dto/update-payment.dto";
 import {
+  announceClubPayments,
+  CLUB_APPOINTMENT_NOT_CHARGED,
+  type ClubPaymentOrigin,
+  clubCycleSelect,
+  clubTermSelect,
   ensurePaidAtIsNotFuture,
   isOverdue,
   mapUniqueViolation,
   saleItemsSelect,
+  toClubOrigin,
 } from "./payment-rules";
 import { buildOrderBy, type SortDir } from "../../common/sort/build-order-by";
 import { nullsLast } from "../../common/sort/common-orders";
@@ -121,14 +128,15 @@ export type PaymentResponse = Payment & { isOverdue: boolean };
 const clientSelect = { select: { id: true, name: true } } as const;
 
 /**
- * O cliente de um pagamento: o do atendimento, o da contratação ou o da venda
- * (todo pagamento tem uma das três origens).
+ * O cliente de um pagamento: o do atendimento, o da contratação, o da venda
+ * ou o da assinatura do clube (todo pagamento tem uma das quatro origens).
  */
 const clientWhere = (clientId: string): Prisma.PaymentWhereInput => ({
   OR: [
     { appointment: { clientId } },
     { clientPlan: { clientId } },
     { productSale: { clientId } },
+    { clubSubscription: { clientId } },
   ],
 });
 
@@ -147,6 +155,9 @@ const auditSnapshot = (payment: Payment) => ({
 
 const SALE_PAYMENT_PROTECTED =
   "O pagamento é de uma venda de produtos: cancele a venda pela comanda";
+
+const CLUB_PAYMENT_PROTECTED =
+  "O pagamento é do clube: para não cobrar mais, cancele a assinatura em Clube, Assinantes";
 
 const withOrigin = {
   paymentMethod: { select: { id: true, name: true } },
@@ -175,6 +186,9 @@ const withOrigin = {
       items: saleItemsSelect,
     },
   },
+  clubSubscription: { select: { id: true, client: clientSelect } },
+  clubCycles: clubCycleSelect,
+  clubTerm: clubTermSelect,
 } satisfies Prisma.PaymentInclude;
 
 type PaymentWithOrigin = Prisma.PaymentGetPayload<{
@@ -184,7 +198,15 @@ type PaymentWithOrigin = Prisma.PaymentGetPayload<{
 // O cliente sai no nível do pagamento (é o do atendimento, o da contratação ou
 // o da venda); a origem não o repete.
 export type PaymentListItem = PaymentResponse &
-  Omit<PaymentWithOrigin, "appointment" | "clientPlan" | "productSale"> & {
+  Omit<
+    PaymentWithOrigin,
+    | "appointment"
+    | "clientPlan"
+    | "productSale"
+    | "clubSubscription"
+    | "clubCycles"
+    | "clubTerm"
+  > & {
     client: { id: string; name: string };
     appointment: Omit<
       NonNullable<PaymentWithOrigin["appointment"]>,
@@ -198,6 +220,7 @@ export type PaymentListItem = PaymentResponse &
       NonNullable<PaymentWithOrigin["productSale"]>,
       "client"
     > | null;
+    clubSubscription: ClubPaymentOrigin | null;
   };
 
 // Um cartão do resumo: soma e quantidade, com o total em texto de duas casas.
@@ -227,6 +250,7 @@ export class PaymentService {
     private readonly serviceService: ServiceService,
     private readonly companyService: CompanyService,
     private readonly auditService: AuditService,
+    private readonly events: EventEmitter2,
   ) {}
 
   async create(
@@ -252,6 +276,9 @@ export class PaymentService {
       throw new ConflictException(
         "Sessão de pacote não recebe pagamento próprio: ela é cobrada pela contratação",
       );
+    }
+    if (appointment.clubUsage) {
+      throw new ConflictException(CLUB_APPOINTMENT_NOT_CHARGED);
     }
     if (dto.paymentMethodId) {
       await this.paymentMethodService.findOne(dto.paymentMethodId, companyId);
@@ -441,6 +468,15 @@ export class PaymentService {
     if (payment.productSaleId) {
       throw new ConflictException(SALE_PAYMENT_PROTECTED);
     }
+    // A mensalidade pode ser perdoada (o mês continua valendo); o adiantado, não:
+    // sem ele, o prazo nunca começaria.
+    if (
+      payment.clubSubscriptionId &&
+      dto.status === PaymentStatus.CANCELLED &&
+      (await this.prisma.clubTerm.count({ where: { paymentId: id } })) > 0
+    ) {
+      throw new ConflictException(CLUB_PAYMENT_PROTECTED);
+    }
     const wasPaid = payment.status === PaymentStatus.PAID;
     this.ensureCanChangePaid(payment, currentUser);
 
@@ -501,6 +537,7 @@ export class PaymentService {
       return saved;
     });
 
+    await announceClubPayments(this.events, [updated.clubSubscriptionId]);
     return this.toResponse(updated, await this.todayFor(companyId));
   }
 
@@ -517,6 +554,9 @@ export class PaymentService {
     const payment = await this.findOwned(id, companyId);
     if (payment.productSaleId) {
       throw new ConflictException(SALE_PAYMENT_PROTECTED);
+    }
+    if (payment.clubSubscriptionId) {
+      throw new ConflictException(CLUB_PAYMENT_PROTECTED);
     }
     this.ensureCanChangePaid(payment, currentUser);
 
@@ -662,6 +702,48 @@ export class PaymentService {
     return count;
   }
 
+  /** Cobrança do clube: a mensalidade ou o prazo adiantado (sem vencimento). */
+  async createForClub(
+    db: PrismaClientLike,
+    data: {
+      companyId: string;
+      clubSubscriptionId: string;
+      amount: Decimal;
+      dueDate: Date | null;
+    },
+  ): Promise<string> {
+    const { id } = await db.payment.create({ data, select: { id: true } });
+    return id;
+  }
+
+  /**
+   * Fim da assinatura: o que ainda não venceu (ou não tem vencimento) é
+   * cancelado. O vencido continua PENDING, porque o mês foi usado.
+   */
+  async cancelUpcomingForClub(
+    db: PrismaClientLike,
+    clubSubscriptionId: string,
+    today: Date,
+  ): Promise<void> {
+    await db.payment.updateMany({
+      where: {
+        clubSubscriptionId,
+        status: PaymentStatus.PENDING,
+        deletedAt: null,
+        OR: [{ dueDate: null }, { dueDate: { gte: today } }],
+      },
+      data: { status: PaymentStatus.CANCELLED, updatedAt: new Date() },
+    });
+  }
+
+  /** Troca de clube desfeita antes de valer: a cobrança dela deixa de existir. */
+  async discardForClub(db: PrismaClientLike, id: string): Promise<void> {
+    await db.payment.updateMany({
+      where: { id, status: PaymentStatus.PENDING },
+      data: { deletedAt: new Date(), updatedAt: new Date() },
+    });
+  }
+
   /**
    * Cancela os pagamentos ainda PENDING dos agendamentos futuros cancelados de
    * uma recorrência. Os já pagos não mudam: cancelar não gera reembolso. Deve
@@ -783,18 +865,33 @@ export class PaymentService {
   // Leva o cliente (do atendimento, da contratação ou da venda) para o nível
   // do pagamento.
   private toListItem(payment: PaymentWithOrigin) {
-    const { appointment, clientPlan, productSale, ...rest } = payment;
+    const {
+      appointment,
+      clientPlan,
+      productSale,
+      clubSubscription,
+      clubCycles,
+      clubTerm,
+      ...rest
+    } = payment;
     const { client: appointmentClient, ...appointmentRest } = appointment ?? {};
     const { client: planClient, ...planRest } = clientPlan ?? {};
     const { client: saleClient, ...saleRest } = productSale ?? {};
 
     return {
       ...rest,
-      // Todo pagamento pertence a um agendamento, a uma contratação ou a uma venda.
-      client: (appointmentClient ?? planClient ?? saleClient)!,
+      // Todo pagamento pertence a um agendamento, a uma contratação, a uma
+      // venda ou a uma assinatura do clube.
+      client: (appointmentClient ??
+        planClient ??
+        saleClient ??
+        clubSubscription?.client)!,
       appointment: appointment ? appointmentRest : null,
       clientPlan: clientPlan ? planRest : null,
       productSale: productSale ? saleRest : null,
+      clubSubscription: clubSubscription
+        ? toClubOrigin(clubSubscription.id, clubCycles, clubTerm)
+        : null,
     } as Omit<PaymentListItem, "isOverdue">;
   }
 

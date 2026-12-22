@@ -7,6 +7,7 @@ import {
   seriesFrame,
   type Period,
 } from "../../common/time/report-period";
+import { clubCycleSelect } from "../payment/payment-rules";
 import { PrismaService } from "../../prisma/prisma.service";
 import { CompanyService } from "../company/company.service";
 import type {
@@ -15,7 +16,7 @@ import type {
 } from "./dto/financial-report-query.dto";
 
 /** De onde veio o dinheiro: um atendimento, uma contratação de pacote ou uma venda de produtos. */
-export type ReceivedOrigin = "appointment" | "package" | "product";
+export type ReceivedOrigin = "appointment" | "package" | "product" | "club";
 
 /** O que o relatório lê de cada pagamento recebido. */
 export interface ReceivedPayment {
@@ -35,6 +36,7 @@ export interface FinancialReport {
   appointments: ReceivedTotal;
   packages: ReceivedTotal;
   products: ReceivedTotal;
+  clubs: ReceivedTotal;
   series: {
     unit: "day" | "week";
     /** `date`: primeiro dia do intervalo, AAAA-MM-DD no fuso da empresa. */
@@ -43,6 +45,7 @@ export interface FinancialReport {
       appointments: string;
       packages: string;
       products: string;
+      clubs: string;
     }[];
   };
   /** Do maior valor para o menor; `id` null: pagamento sem método. */
@@ -58,7 +61,7 @@ export interface ReceivedItem {
   paidAt: Date;
   amount: string;
   origin: ReceivedOrigin;
-  /** Serviço do atendimento, nome do pacote ou os produtos vendidos. */
+  /** Serviço do atendimento, nome do pacote, do clube ou os produtos vendidos. */
   description: string;
   client: { id: string; name: string };
   method: { id: string; name: string } | null;
@@ -95,11 +98,13 @@ export function summarizeReceived(
     appointments: new Decimal(0),
     packages: new Decimal(0),
     products: new Decimal(0),
+    clubs: new Decimal(0),
   }));
   const sums = {
     appointments: { count: 0, amount: new Decimal(0) },
     packages: { count: 0, amount: new Decimal(0) },
     products: { count: 0, amount: new Decimal(0) },
+    clubs: { count: 0, amount: new Decimal(0) },
   };
   const methods = new Map<
     string,
@@ -112,6 +117,7 @@ export function summarizeReceived(
         appointment: "appointments",
         package: "packages",
         product: "products",
+        club: "clubs",
       } as const
     )[payment.origin];
     sums[key].count += 1;
@@ -135,15 +141,20 @@ export function summarizeReceived(
 
   const receivedAmount = sums.appointments.amount
     .plus(sums.packages.amount)
-    .plus(sums.products.amount);
+    .plus(sums.products.amount)
+    .plus(sums.clubs.amount);
   return {
     received: total(
-      sums.appointments.count + sums.packages.count + sums.products.count,
+      sums.appointments.count +
+        sums.packages.count +
+        sums.products.count +
+        sums.clubs.count,
       receivedAmount,
     ),
     appointments: total(sums.appointments.count, sums.appointments.amount),
     packages: total(sums.packages.count, sums.packages.amount),
     products: total(sums.products.count, sums.products.amount),
+    clubs: total(sums.clubs.count, sums.clubs.amount),
     series: {
       unit: frame.unit,
       points: points.map((point) => ({
@@ -151,6 +162,7 @@ export function summarizeReceived(
         appointments: point.appointments.toFixed(2),
         packages: point.packages.toFixed(2),
         products: point.products.toFixed(2),
+        clubs: point.clubs.toFixed(2),
       })),
     },
     byMethod: [...methods.values()]
@@ -200,6 +212,7 @@ export class FinancialReportService {
         amount: true,
         clientPlanId: true,
         productSaleId: true,
+        clubSubscriptionId: true,
         paymentMethod: person,
       },
     });
@@ -212,7 +225,9 @@ export class FinancialReportService {
           ? "package"
           : row.productSaleId
             ? "product"
-            : "appointment",
+            : row.clubSubscriptionId
+              ? "club"
+              : "appointment",
         method: row.paymentMethod,
       })),
       period,
@@ -244,6 +259,8 @@ export class FinancialReportService {
           paymentMethod: person,
           appointment: { select: { client: person, service: person } },
           clientPlan: { select: { client: person, plan: person } },
+          clubSubscription: { select: { client: person } },
+          clubCycles: clubCycleSelect,
           productSale: {
             select: {
               client: person,
@@ -267,14 +284,21 @@ export class FinancialReportService {
           ? "package"
           : row.productSale
             ? "product"
-            : "appointment",
-        // Um pagamento tem uma só origem: atendimento, contratação ou venda.
+            : row.clubSubscription
+              ? "club"
+              : "appointment",
+        // Um pagamento tem uma só origem: atendimento, contratação, venda ou clube.
         description: row.clientPlan
           ? row.clientPlan.plan.name
           : row.productSale
             ? saleDescription(row.productSale.items)
-            : (row.appointment?.service.name ?? ""),
-        client: (row.clientPlan ?? row.productSale ?? row.appointment)!.client,
+            : row.clubSubscription
+              ? (row.clubCycles.at(0)?.term.club.name ?? "")
+              : (row.appointment?.service.name ?? ""),
+        client: (row.clientPlan ??
+          row.productSale ??
+          row.clubSubscription ??
+          row.appointment)!.client,
         method: row.paymentMethod,
       })),
       total: count,

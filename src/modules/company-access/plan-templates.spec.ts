@@ -48,6 +48,20 @@ describe("planFeatureAccessRows", () => {
     );
   });
 
+  it("Clube: nos três modelos, com as quatro ações", () => {
+    for (const plan of ["ESSENTIAL", "PLUS", "CLINICAL"] as const) {
+      expect(
+        planFeatureAccessRows(plan).find((row) => row.feature === "club"),
+      ).toEqual({
+        feature: "club",
+        canView: true,
+        canEdit: true,
+        canCreate: true,
+        canRemove: true,
+      });
+    }
+  });
+
   it("modelos de termo: só no Clinical (com as quatro ações)", () => {
     const clinical = planFeatureAccessRows("CLINICAL").find(
       (row) => row.feature === "term-templates",

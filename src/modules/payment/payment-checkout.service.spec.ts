@@ -1,3 +1,4 @@
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import {
   BadRequestException,
   ConflictException,
@@ -46,6 +47,8 @@ describe("PaymentCheckoutService", () => {
   // "Hoje" da comanda: os testes usam UTC e um relógio fixo.
   const companyServiceMock = { getTimeZone: vi.fn() };
 
+  const eventsMock = { emitAsync: vi.fn() };
+
   beforeEach(async () => {
     vi.clearAllMocks();
     vi.setSystemTime(new Date("2026-10-10T12:00:00.000Z"));
@@ -58,6 +61,7 @@ describe("PaymentCheckoutService", () => {
         { provide: PrismaService, useValue: prismaMock },
         { provide: PaymentMethodService, useValue: paymentMethodServiceMock },
         { provide: CompanyService, useValue: companyServiceMock },
+        { provide: EventEmitter2, useValue: eventsMock },
       ],
     }).compile();
 
@@ -173,6 +177,7 @@ describe("PaymentCheckoutService", () => {
             },
             { appointmentsAsClient: { some: { payment: { is: paidToday } } } },
             { clientPlans: { some: { payments: { some: paidToday } } } },
+            { clubSubscriptions: { some: { payments: { some: paidToday } } } },
             // Comprou hoje (venda não cancelada) ou pagou hoje uma venda.
             {
               productSales: {
@@ -496,6 +501,37 @@ describe("PaymentCheckoutService", () => {
       });
     });
 
+    it("deve mostrar a mensalidade do clube nos anteriores, com o clube e o período", async () => {
+      setup({
+        payments: [
+          charge("p-club", {
+            clubSubscriptionId: "cs1",
+            clubSubscription: { id: "cs1", clientId: "c1" },
+            clubCycles: [
+              {
+                startDate: new Date("2026-10-08"),
+                endDate: new Date("2026-11-07"),
+                term: { billing: "MONTHLY", club: { name: "Clube Flex" } },
+              },
+            ],
+            amount: new Decimal("150"),
+            dueDate: new Date("2026-10-08"),
+          }),
+        ],
+      });
+
+      const { items } = await run();
+
+      expect(items[0].previousPayments[0].clubSubscription).toEqual({
+        id: "cs1",
+        clubName: "Clube Flex",
+        billing: "MONTHLY",
+        from: new Date("2026-10-08"),
+        to: new Date("2026-11-07"),
+      });
+      expect(items[0].previousPending).toBe("150.00");
+    });
+
     describe("totais", () => {
       it("deve somar os pendentes de hoje, os anteriores e o pago hoje, com duas casas", async () => {
         const paidAt = new Date("2026-10-10T14:00:00.000Z");
@@ -623,6 +659,19 @@ describe("PaymentCheckoutService", () => {
           updatedAt: anyDate,
         },
       });
+    });
+
+    it("deve avisar o clube uma vez, depois da baixa, só quando há pagamento dele", async () => {
+      await checkoutService.settle(body, COMPANY_ID);
+      expect(eventsMock.emitAsync).not.toHaveBeenCalled();
+
+      const ofClub = { ...pending("c1"), clubSubscriptionId: "cs-1" };
+      prismaMock.payment.findMany.mockResolvedValue([ofClub, ofClub]);
+      await checkoutService.settle(body, COMPANY_ID);
+      expect(eventsMock.emitAsync).toHaveBeenCalledExactlyOnceWith(
+        "club.payment-changed",
+        { subscriptionIds: ["cs-1"] },
+      );
     });
 
     it("deve recusar paidAt no futuro sem gravar nada", async () => {

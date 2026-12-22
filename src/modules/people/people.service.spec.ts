@@ -67,6 +67,7 @@ describe("PeopleService", () => {
       recurringAsClient: 0,
       clientPlans: 0,
       productSales: 0,
+      clubSubscriptions: 0,
       anamnesesAsClient: 0,
     },
   };
@@ -838,6 +839,7 @@ describe("PeopleService", () => {
       "recurringAsClient",
       "clientPlans",
       "productSales",
+      "clubSubscriptions",
       "anamnesesAsClient",
     ])("com %s não pode ser excluído", async (link) => {
       await expect(

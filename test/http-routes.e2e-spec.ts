@@ -556,6 +556,7 @@ describe("Rotas HTTP", () => {
       ["DELETE /users/:id", ["SUPER_ADMIN", "ADMIN"]],
       // Auditoria: só o ADMIN; o SUPER_ADMIN não lê dados de saúde de outras empresas.
       ["GET /audit-logs", ["ADMIN"]],
+      ["POST /club-subscriptions/appointments/:id/return-credit", ["ADMIN"]],
       // Modelos de anamnese: escrita só do ADMIN. A leitura não usa @Roles: o
       // service confere o acesso (ADMIN ou profissional vinculado).
       ["POST /anamnesis-templates", ["ADMIN"]],
