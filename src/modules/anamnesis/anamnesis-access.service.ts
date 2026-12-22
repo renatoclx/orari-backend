@@ -44,7 +44,7 @@ export class AnamnesisAccessService {
   async ensureAccess(user: AuthenticatedUser): Promise<void> {
     if (!(await this.canAccess(user))) {
       throw new ForbiddenException(
-        "Apenas administradores e profissionais acessam a anamnese",
+        "Apenas administradores e profissionais acessam as fichas de atendimento",
       );
     }
   }

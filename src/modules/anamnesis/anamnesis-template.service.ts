@@ -253,7 +253,7 @@ export class AnamnesisTemplateService {
     });
 
     if (!template) {
-      throw new NotFoundException("Modelo de anamnese não encontrado");
+      throw new NotFoundException("Modelo de ficha não encontrado");
     }
 
     return template;

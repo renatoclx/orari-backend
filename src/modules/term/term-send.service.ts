@@ -63,7 +63,7 @@ type Prepared = {
   clientHasApp: boolean;
 };
 
-const NOT_FOUND_TEMPLATE = "Modelo de termo não encontrado";
+const NOT_FOUND_TEMPLATE = "Modelo de documento não encontrado";
 
 // Contato e endereço principais da empresa (para as variáveis do texto).
 const companyArgs = {

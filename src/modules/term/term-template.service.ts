@@ -251,14 +251,14 @@ export class TermTemplateService {
     const keys = new Set(content.checkItems.map((item) => item.key));
     if (keys.size !== content.checkItems.length) {
       throw new BadRequestException(
-        "O texto do termo está em um formato inválido",
+        "O texto do documento está em um formato inválido",
       );
     }
   }
 
   private incompleteContent() {
     return new BadRequestException(
-      "O conteúdo do termo é enviado completo (título, texto, campos e itens)",
+      "O conteúdo do documento é enviado completo (título, texto, campos e itens)",
     );
   }
 
@@ -279,7 +279,7 @@ export class TermTemplateService {
     });
 
     if (!template) {
-      throw new NotFoundException("Modelo de termo não encontrado");
+      throw new NotFoundException("Modelo de documento não encontrado");
     }
 
     return template;

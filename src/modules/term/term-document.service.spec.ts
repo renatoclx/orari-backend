@@ -391,7 +391,7 @@ describe("TermDocumentService", () => {
     it("termo de outra empresa: 404", async () => {
       prismaMock.termDocument.findFirst.mockResolvedValue(null);
       await expect(service.findOne("doc-1", adminUser)).rejects.toThrow(
-        new NotFoundException("Termo não encontrado"),
+        new NotFoundException("Documento não encontrado"),
       );
     });
   });
@@ -435,12 +435,12 @@ describe("TermDocumentService", () => {
     it("secretária tentando assinar pelo profissional: o 403 chega a quem chamou", async () => {
       signMock.signAsProfessional.mockRejectedValue(
         new ForbiddenException(
-          "Só o profissional responsável assina este termo",
+          "Só o profissional responsável assina este documento",
         ),
       );
       await expect(
         service.signAsProfessional("doc-1", adminUser),
-      ).rejects.toThrow("Só o profissional responsável assina este termo");
+      ).rejects.toThrow("Só o profissional responsável assina este documento");
     });
 
     it("presencial: repassa os dados e devolve o detalhe", async () => {
@@ -509,7 +509,7 @@ describe("TermDocumentService", () => {
         await expect(
           service.cancel("doc-1", "Motivo", adminUser),
         ).rejects.toThrow(
-          new ConflictException("Este termo não pode mais ser cancelado"),
+          new ConflictException("Este documento não pode mais ser cancelado"),
         );
         expect(prismaMock.termDocument.updateMany).not.toHaveBeenCalled();
         expect(auditMock.record).not.toHaveBeenCalled();
@@ -520,7 +520,7 @@ describe("TermDocumentService", () => {
       prismaMock.termDocument.updateMany.mockResolvedValue({ count: 0 });
       await expect(
         service.cancel("doc-1", "Motivo", adminUser),
-      ).rejects.toThrow("Este termo não pode mais ser cancelado");
+      ).rejects.toThrow("Este documento não pode mais ser cancelado");
       expect(auditMock.record).not.toHaveBeenCalled();
     });
 
@@ -565,7 +565,7 @@ describe("TermDocumentService", () => {
         await expect(
           service.revoke("doc-1", "Motivo", adminUser),
         ).rejects.toThrow(
-          new ConflictException("Só um termo assinado pode ser revogado"),
+          new ConflictException("Só um documento assinado pode ser revogado"),
         );
         expect(prismaMock.termDocument.updateMany).not.toHaveBeenCalled();
         expect(auditMock.record).not.toHaveBeenCalled();
@@ -612,7 +612,7 @@ describe("TermDocumentService", () => {
         prismaMock.termDocument.findFirst.mockResolvedValue(row({ status }));
 
         await expect(service.revokeByClient("doc-1", ctx)).rejects.toThrow(
-          new ConflictException("Só um termo assinado pode ser revogado"),
+          new ConflictException("Só um documento assinado pode ser revogado"),
         );
         expect(prismaMock.termDocument.updateMany).not.toHaveBeenCalled();
         expect(auditMock.record).not.toHaveBeenCalled();
@@ -626,7 +626,7 @@ describe("TermDocumentService", () => {
       prismaMock.termDocument.updateMany.mockResolvedValue({ count: 0 });
 
       await expect(service.revokeByClient("doc-1", ctx)).rejects.toThrow(
-        new ConflictException("Só um termo assinado pode ser revogado"),
+        new ConflictException("Só um documento assinado pode ser revogado"),
       );
       expect(auditMock.record).not.toHaveBeenCalled();
     });

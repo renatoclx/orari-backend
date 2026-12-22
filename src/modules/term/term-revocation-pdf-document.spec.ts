@@ -87,7 +87,7 @@ describe("buildTermRevocationPdf", () => {
     expect(text).toContain("Código do documento assinado");
     expect(text).toContain(SHA);
     expect(text).toContain(
-      "A partir da data da revogação, o termo acima deixa de valer.",
+      "A partir da data da revogação, o documento acima deixa de valer.",
     );
     expect(text).toContain("continua guardado, sem alteração");
   });

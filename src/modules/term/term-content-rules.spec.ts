@@ -61,14 +61,14 @@ describe("validateTermBody", () => {
 
   it("recusa nó desconhecido", () => {
     expect(() => validateTermBody(doc({ type: "image" }))).toThrow(
-      "O texto do termo está em um formato inválido",
+      "O texto do documento está em um formato inválido",
     );
   });
 
   it("recusa marca desconhecida", () => {
     expect(() =>
       validateTermBody(doc(paragraph(text("a", [{ type: "link" }])))),
-    ).toThrow("O texto do termo está em um formato inválido");
+    ).toThrow("O texto do documento está em um formato inválido");
   });
 
   it("recusa heading de nível 1", () => {
@@ -76,7 +76,7 @@ describe("validateTermBody", () => {
       validateTermBody(
         doc({ type: "heading", attrs: { level: 1 }, content: [text("a")] }),
       ),
-    ).toThrow("O texto do termo está em um formato inválido");
+    ).toThrow("O texto do documento está em um formato inválido");
   });
 
   it("aceita attrs vazio em parágrafo e listItem", () => {
@@ -101,13 +101,13 @@ describe("validateTermBody", () => {
           content: [text("a")],
         }),
       ),
-    ).toThrow("O texto do termo está em um formato inválido");
+    ).toThrow("O texto do documento está em um formato inválido");
   });
 
   it("recusa texto só com parágrafos vazios", () => {
     expect(() =>
       validateTermBody(doc(paragraph(), paragraph(text("  ")))),
-    ).toThrow("O texto do termo está vazio");
+    ).toThrow("O texto do documento está vazio");
   });
 
   it("recusa variável fora da lista", () => {
@@ -119,7 +119,7 @@ describe("validateTermBody", () => {
   it("recusa JSON acima de 100 000 caracteres", () => {
     expect(() =>
       validateTermBody(doc(paragraph(text("a".repeat(100_001))))),
-    ).toThrow("O texto do termo é grande demais");
+    ).toThrow("O texto do documento é grande demais");
   });
 
   it("aceita listas aninhadas em três níveis", () => {
@@ -143,7 +143,7 @@ describe("validateTermBody", () => {
     // Cada nível de lista soma 2 (lista + item); doc e parágrafo+texto somam 3.
     expect(() => validateTermBody(nested(6))).not.toThrow();
     expect(() => validateTermBody(nested(7))).toThrow(
-      "O texto do termo está em um formato inválido",
+      "O texto do documento está em um formato inválido",
     );
   });
 
@@ -161,7 +161,7 @@ describe("validateTermBody", () => {
       ],
     });
     expect(() => validateTermBody(body)).toThrow(
-      "O texto do termo está em um formato inválido",
+      "O texto do documento está em um formato inválido",
     );
   });
 });

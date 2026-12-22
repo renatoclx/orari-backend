@@ -31,8 +31,8 @@ import { buildTermRevocationPdf } from "./term-revocation-pdf-document";
 export const GENERATE_PDF_JOB = "term.generate-pdf";
 const NOT_READY =
   "O documento ainda está sendo gerado. Tente de novo em instantes";
-const NOT_SIGNED = "Este termo ainda não foi assinado";
-const NOT_REVOKED = "Este termo não foi revogado";
+const NOT_SIGNED = "Este documento ainda não foi assinado";
+const NOT_REVOKED = "Este documento não foi revogado";
 const NO_RETRY = "O documento não precisa ser gerado de novo";
 
 // Só termo assinado (ou assinado e depois revogado) tem PDF.
@@ -253,7 +253,7 @@ export class TermPdfService implements OnModuleInit {
       where: { id, companyId },
       select: { id: true, clientId: true, status: true, pdfGeneratedAt: true },
     });
-    if (!document) throw new NotFoundException("Termo não encontrado");
+    if (!document) throw new NotFoundException("Documento não encontrado");
     // "Sendo gerado" só faz sentido para quem já foi assinado.
     if (!hasPdf(document.status)) throw new ConflictException(NOT_SIGNED);
     if (!document.pdfGeneratedAt) throw new ConflictException(NOT_READY);
@@ -354,7 +354,7 @@ export class TermPdfService implements OnModuleInit {
         },
       },
     });
-    if (!document) throw new NotFoundException("Termo não encontrado");
+    if (!document) throw new NotFoundException("Documento não encontrado");
     if (document.status !== TermStatus.REVOKED || !document.revokedAt) {
       throw new ConflictException(NOT_REVOKED);
     }
@@ -428,7 +428,7 @@ export class TermPdfService implements OnModuleInit {
       where: { id, companyId: currentUser.companyId },
       select: { id: true, status: true, pdfGeneratedAt: true },
     });
-    if (!document) throw new NotFoundException("Termo não encontrado");
+    if (!document) throw new NotFoundException("Documento não encontrado");
     if (!hasPdf(document.status) || document.pdfGeneratedAt) {
       throw new ConflictException(NO_RETRY);
     }

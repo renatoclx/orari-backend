@@ -29,7 +29,7 @@ import { TermPdfService } from "./term-pdf.service";
 import { actorFromUser, TermSignService } from "./term-sign.service";
 import { canCancel, canRevoke } from "./term-status";
 
-const NOT_FOUND = "Termo não encontrado";
+const NOT_FOUND = "Documento não encontrado";
 
 export type TermListItem = {
   id: string;
@@ -111,7 +111,7 @@ type ListRow = Prisma.TermDocumentGetPayload<{ select: typeof listSelect }>;
 const CLOSINGS = {
   cancel: {
     allowed: canCancel,
-    refusal: "Este termo não pode mais ser cancelado",
+    refusal: "Este documento não pode mais ser cancelado",
     action: AuditAction.TERM_CANCELLED,
     data: (reason: string, userId: string, at: Date) => ({
       status: TermStatus.CANCELLED,
@@ -122,7 +122,7 @@ const CLOSINGS = {
   },
   revoke: {
     allowed: canRevoke,
-    refusal: "Só um termo assinado pode ser revogado",
+    refusal: "Só um documento assinado pode ser revogado",
     action: AuditAction.TERM_REVOKED,
     data: (reason: string, userId: string, at: Date) => ({
       status: TermStatus.REVOKED,

@@ -80,7 +80,7 @@ export class PortalTermsController {
     const pdf = await this.terms.pdf(account.accountId, id, ip);
     return new StreamableFile(pdf, {
       type: "application/pdf",
-      disposition: 'inline; filename="termo.pdf"',
+      disposition: 'inline; filename="documento.pdf"',
     });
   }
 

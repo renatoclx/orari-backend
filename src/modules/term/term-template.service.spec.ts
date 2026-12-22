@@ -161,7 +161,9 @@ describe("TermTemplateService", () => {
           adminUser,
         ),
       ).rejects.toThrow(
-        new BadRequestException("O texto do termo está em um formato inválido"),
+        new BadRequestException(
+          "O texto do documento está em um formato inválido",
+        ),
       );
       expect(prismaMock.termTemplate.create).not.toHaveBeenCalled();
     });
@@ -204,7 +206,7 @@ describe("TermTemplateService", () => {
       prismaMock.termTemplate.findFirst.mockResolvedValue(null);
 
       await expect(service.findOne("template-9", adminUser)).rejects.toThrow(
-        new NotFoundException("Modelo de termo não encontrado"),
+        new NotFoundException("Modelo de documento não encontrado"),
       );
       expect(prismaMock.termTemplate.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -296,7 +298,7 @@ describe("TermTemplateService", () => {
         service.update("template-1", { title: "Novo" }, adminUser),
       ).rejects.toThrow(
         new BadRequestException(
-          "O conteúdo do termo é enviado completo (título, texto, campos e itens)",
+          "O conteúdo do documento é enviado completo (título, texto, campos e itens)",
         ),
       );
       expect(prismaMock.termTemplate.update).not.toHaveBeenCalled();

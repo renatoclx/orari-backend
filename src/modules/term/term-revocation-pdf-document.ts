@@ -90,7 +90,7 @@ export function buildTermRevocationPdf(
         margin: [0, 0, 0, 16],
       },
       row("Estabelecimento", company.name),
-      row("Termo", input.title),
+      row("Documento", input.title),
       row(
         "Cliente",
         `${input.client.name} (CPF ${formatDocument(input.client.document)})`,
@@ -108,13 +108,13 @@ export function buildTermRevocationPdf(
       {
         text: [
           { text: "Código do documento assinado: ", bold: true },
-          "identifica o arquivo original do termo assinado; qualquer alteração nele mudaria este código.",
+          "identifica o arquivo original do documento assinado; qualquer alteração nele mudaria este código.",
         ],
         margin: [0, 10, 0, 2],
       },
       { text: input.pdfSha256, fontSize: 8, margin: [0, 0, 0, 14] },
       {
-        text: "A partir da data da revogação, o termo acima deixa de valer. O documento assinado continua guardado, sem alteração, como registro do que foi assinado.",
+        text: "A partir da data da revogação, o documento acima deixa de valer. O arquivo assinado continua guardado, sem alteração, como registro do que foi assinado.",
         margin: [0, 4, 0, 0],
       },
     ],

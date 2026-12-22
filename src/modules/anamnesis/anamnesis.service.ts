@@ -192,10 +192,10 @@ export class AnamnesisService {
       },
     });
     if (!template) {
-      throw new NotFoundException("Modelo de anamnese não encontrado");
+      throw new NotFoundException("Modelo de ficha não encontrado");
     }
     if (!template.isActive) {
-      throw new ConflictException("O modelo de anamnese está inativo");
+      throw new ConflictException("O modelo de ficha está inativo");
     }
     const version = template.versions[0];
 
@@ -508,7 +508,7 @@ export class AnamnesisService {
       },
     });
     if (!anamnesis) {
-      throw new NotFoundException("Ficha de anamnese não encontrada");
+      throw new NotFoundException("Ficha de atendimento não encontrada");
     }
     if (anamnesis.client.deletedAt) {
       throw new ConflictException(
@@ -765,7 +765,7 @@ export class AnamnesisService {
       ...viewArgs,
     });
     if (!anamnesis) {
-      throw new NotFoundException("Ficha de anamnese não encontrada");
+      throw new NotFoundException("Ficha de atendimento não encontrada");
     }
 
     // Foto removida pelo ADMIN some das respostas (o arquivo já foi apagado).

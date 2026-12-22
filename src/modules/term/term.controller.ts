@@ -82,7 +82,7 @@ export class TermController {
     const pdf = await this.pdfService.download(id, currentUser, ip);
     return new StreamableFile(pdf, {
       type: "application/pdf",
-      disposition: 'inline; filename="termo.pdf"',
+      disposition: 'inline; filename="documento.pdf"',
     });
   }
 

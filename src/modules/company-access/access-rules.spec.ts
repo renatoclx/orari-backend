@@ -85,14 +85,14 @@ describe("assertValidAccess", () => {
     // Só Termos liberado: falta ver Clientes.
     const matrix = [full("terms"), full("professionals")];
     expect(() => assertValidAccess(matrix)).toThrow(
-      /Para liberar Termos, libere Visualiza em Clientes/,
+      /Para liberar Documentos a assinar, libere Visualiza em Clientes/,
     );
   });
 
   it("Termos exige ver Modelos de termo (o envio lista os modelos)", () => {
     const matrix = ["terms", "clients", "professionals"].map(full);
     expect(() => assertValidAccess(matrix)).toThrow(
-      /Para liberar Termos, libere Visualiza em Modelos de termo/,
+      /Para liberar Documentos a assinar, libere Visualiza em Modelos de documento/,
     );
     expect(() =>
       assertValidAccess([...matrix, full("term-templates")]),

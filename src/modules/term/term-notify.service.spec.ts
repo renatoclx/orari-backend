@@ -79,7 +79,7 @@ describe("TermNotifyService", () => {
       accountId: "account-1",
       companyId: "company-1",
       kind: "TERM",
-      title: "Novo termo para assinar",
+      title: "Novo documento para assinar",
       body: 'Clínica Aurora enviou "Termo de imagem".',
       url: "/app/menu/termos/doc-1",
     });
@@ -91,13 +91,13 @@ describe("TermNotifyService", () => {
       companyId: "company-1",
       userIds: ["user-1"],
       category: "TERM",
-      title: "Termo para assinar",
+      title: "Documento para assinar",
       body: '"Termo de imagem" de Maria Souza.',
       url: "/app/termos/doc-1",
       dedupeKey: "term:doc-1",
       push: {
-        title: "Termo para assinar",
-        body: "Você tem um termo para assinar.",
+        title: "Documento para assinar",
+        body: "Você tem um documento para assinar.",
       },
     });
   });
