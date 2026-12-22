@@ -7,12 +7,13 @@ import {
 import { AuditAction } from "../../../generated/prisma/enums";
 import type {
   BillingCycle,
-  SubscriptionPlan,
+  CompanySegment,
 } from "../../../generated/prisma/enums";
 import type { AuthenticatedUser } from "../../common/interfaces/authenticated-user.interface";
 import { localDateOf } from "../../common/time/time-zone";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
+import { planOfSegment } from "../company-access/segment-plan";
 import { UpdateSubscriptionDto } from "./dto/update-subscription.dto";
 import {
   cancellationDate,
@@ -23,7 +24,6 @@ import {
 } from "./subscription-status";
 
 export interface SubscriptionResponse {
-  plan: SubscriptionPlan;
   cycle: BillingCycle;
   extraProfessionals: number;
   anamnesisAddon: boolean;
@@ -43,6 +43,8 @@ export interface CompanySubscriptionItem {
   companyId: string;
   companyName: string;
   isActive: boolean;
+  /** Define a oferta (o valor sugerido e os acessos). */
+  segment: CompanySegment;
   subscription: SubscriptionResponse | null;
 }
 
@@ -58,7 +60,6 @@ const READ_ONLY_MESSAGE =
   "A empresa está em somente leitura. Regularize a assinatura para voltar a alterar os dados.";
 
 type SubscriptionRow = SubscriptionDates & {
-  plan: SubscriptionPlan;
   cycle: BillingCycle;
   extraProfessionals: number;
   anamnesisAddon: boolean;
@@ -92,6 +93,7 @@ export class SubscriptionService {
         corporateReason: true,
         fantasyName: true,
         isActive: true,
+        segment: true,
         timezone: true,
         subscription: true,
       },
@@ -100,6 +102,7 @@ export class SubscriptionService {
       companyId: company.id,
       companyName: company.fantasyName ?? company.corporateReason,
       isActive: company.isActive,
+      segment: company.segment,
       subscription: company.subscription
         ? toResponse(company.subscription, localDateOf(now, company.timezone))
         : null,
@@ -123,7 +126,7 @@ export class SubscriptionService {
     currentUser: AuthenticatedUser,
     ip?: string,
   ): Promise<SubscriptionResponse | null> {
-    await this.findCompany(companyId);
+    const { segment } = await this.findCompany(companyId);
     if (!dto.trialEndsAt && !dto.paidUntil) {
       // Sem nenhuma das duas datas a assinatura nasceria em somente leitura.
       throw new BadRequestException(
@@ -132,7 +135,7 @@ export class SubscriptionService {
     }
     const hasDiscount = dto.discountPercent != null;
     const data = {
-      plan: dto.plan,
+      plan: planOfSegment(segment),
       cycle: dto.cycle,
       extraProfessionals: dto.extraProfessionals,
       anamnesisAddon: dto.anamnesisAddon,
@@ -276,7 +279,7 @@ export class SubscriptionService {
   private async findCompany(companyId: string) {
     const company = await this.prisma.company.findUnique({
       where: { id: companyId },
-      select: { timezone: true, subscription: true },
+      select: { timezone: true, segment: true, subscription: true },
     });
     if (!company) throw new NotFoundException("Empresa não encontrada");
     return company;
@@ -286,7 +289,6 @@ export class SubscriptionService {
 function toResponse(row: SubscriptionRow, today: Date): SubscriptionResponse {
   const state = subscriptionState(row, today);
   return {
-    plan: row.plan,
     cycle: row.cycle,
     extraProfessionals: row.extraProfessionals,
     anamnesisAddon: row.anamnesisAddon,

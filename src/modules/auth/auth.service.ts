@@ -9,7 +9,11 @@ import { EventEmitter2 } from "@nestjs/event-emitter";
 import { JwtService } from "@nestjs/jwt";
 import * as bcrypt from "bcrypt";
 import ms, { type StringValue } from "ms";
-import { PeopleType, UserType } from "../../../generated/prisma/enums";
+import {
+  type CompanySegment,
+  PeopleType,
+  UserType,
+} from "../../../generated/prisma/enums";
 import { USER_EVENTS } from "../../common/events/user-events";
 import { PrismaService } from "../../prisma/prisma.service";
 import { CompanyService } from "../company/company.service";
@@ -66,6 +70,8 @@ export interface MeResponse {
     // O front exibe os horários da agenda no fuso da empresa.
     timezone: string;
     logoUrl: string | null;
+    // Define o visual do sistema (cores e logo).
+    segment: CompanySegment;
   };
   // O que a empresa do usuário enxerga; o front esconde menus e botões por aqui.
   access: { features: FeatureAccessEntry[] };
@@ -201,6 +207,7 @@ export class AuthService {
         name: company.fantasyName ?? company.corporateReason,
         timezone: company.timezone,
         logoUrl: company.logoUrl,
+        segment: company.segment,
       },
       access: {
         features: await this.companyAccessService.findForUser(

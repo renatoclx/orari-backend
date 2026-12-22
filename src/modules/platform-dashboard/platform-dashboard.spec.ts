@@ -15,7 +15,6 @@ const NOW = new Date("2026-12-15T15:00:00Z");
 const sub = (
   extra: Partial<DashboardSubscription> = {},
 ): DashboardSubscription => ({
-  plan: "PLUS",
   cycle: "MONTHLY",
   price: 89.9,
   discountPercent: null,
@@ -30,10 +29,12 @@ const company = (
   id: string,
   subscription: DashboardSubscription | null,
   createdMonth = "2026-11",
+  segment: DashboardCompany["segment"] = "BARBER",
 ): DashboardCompany => ({
   id,
   name: id,
   createdMonth,
+  segment,
   today: TODAY,
   subscription,
 });
@@ -69,13 +70,14 @@ describe("buildPlatformDashboard", () => {
   const discounted = company(
     "promo",
     sub({
-      plan: "ESSENTIAL",
       price: 44.9,
       paidUntil: d("2027-01-10"),
       discountPercent: 50,
       discountUntil: d("2027-03-01"),
       trialEndsAt: d("2026-12-01"),
     }),
+    "2026-11",
+    "ESSENTIAL",
   );
   const overdue = company("atrasada", sub({ paidUntil: d("2026-12-12") }));
   const trial = company(
@@ -122,7 +124,7 @@ describe("buildPlatformDashboard", () => {
     expect(result.revenue.overdueAmount).toBe(89.9);
   });
 
-  it("contagem por situação, plano e ciclo", () => {
+  it("contagem por situação, segmento e ciclo", () => {
     expect(result.byStatus).toEqual([
       { status: "TRIAL", companies: 1 },
       { status: "ACTIVE", companies: 2 },
@@ -131,10 +133,11 @@ describe("buildPlatformDashboard", () => {
       { status: "CANCELED", companies: 0 },
       { status: "NONE", companies: 1 },
     ]);
-    expect(result.byPlan).toEqual([
-      { plan: "ESSENTIAL", companies: 1, mrr: 22.45 },
-      { plan: "PLUS", companies: 2, mrr: 179.8 },
-      { plan: "CLINICAL", companies: 0, mrr: 0 },
+    expect(result.bySegment).toEqual([
+      { segment: "ESSENTIAL", companies: 1, mrr: 22.45 },
+      { segment: "BARBER", companies: 2, mrr: 179.8 },
+      { segment: "SALON", companies: 0, mrr: 0 },
+      { segment: "CLINICAL", companies: 0, mrr: 0 },
     ]);
     expect(result.byCycle[0]).toEqual({ cycle: "MONTHLY", companies: 3 });
   });

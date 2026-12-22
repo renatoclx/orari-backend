@@ -101,6 +101,7 @@ describe("AuthService", () => {
         fantasyName: "Bem Estar",
         timezone: "America/Sao_Paulo",
         logoUrl: null,
+        segment: "BARBER",
       },
     };
 
@@ -119,6 +120,7 @@ describe("AuthService", () => {
           name: "Bem Estar",
           timezone: "America/Sao_Paulo",
           logoUrl: null,
+          segment: "BARBER",
         },
         access: { features: [] },
         subscription: null,

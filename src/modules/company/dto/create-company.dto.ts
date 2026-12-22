@@ -2,11 +2,13 @@ import { Transform, Type } from "class-transformer";
 import {
   IsBoolean,
   IsDate,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
   Matches,
 } from "class-validator";
+import { CompanySegment } from "../../../../generated/prisma/enums";
 import { IsCpfOrCnpj } from "../../../common/validators/document.validator";
 import { IsTimeZone } from "../../../common/validators/time-zone.validator";
 
@@ -57,4 +59,8 @@ export class CreateCompanyDto {
     message: "subdomain deve conter apenas letras minúsculas, números e hífens",
   })
   subdomain!: string;
+
+  /** Define o visual e a oferta (acessos, limites e preço) da empresa. */
+  @IsIn(Object.values(CompanySegment), { message: "Segmento inválido" })
+  segment!: CompanySegment;
 }

@@ -19,7 +19,7 @@ describe("planFeatureAccessRows", () => {
     }
   });
 
-  it("Essencial: contas a receber só para ver; sem pacotes, anamnese e turmas", () => {
+  it("Essential: contas a receber só para ver; com pacotes, sem fichas e turmas", () => {
     const rows = planFeatureAccessRows("ESSENTIAL");
     expect(rows.find((row) => row.feature === "payments")).toEqual({
       feature: "payments",
@@ -29,16 +29,12 @@ describe("planFeatureAccessRows", () => {
       canRemove: false,
     });
     const keys = rows.map((row) => row.feature);
-    for (const key of [
-      "plans",
-      "payables",
-      "cash-flow",
-      "anamnesis",
-      "class-groups",
-    ]) {
+    for (const key of ["payables", "cash-flow", "anamnesis", "class-groups"]) {
       expect(keys).not.toContain(key);
     }
-    expect(keys).toContain("tabs");
+    for (const key of ["tabs", "plans", "contracts"]) {
+      expect(keys).toContain(key);
+    }
   });
 
   it("Plus: tudo menos anamnese e turmas; Clinical: tudo", () => {

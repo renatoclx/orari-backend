@@ -45,7 +45,7 @@ describe("SignupService", () => {
     email: "marina@aurora.com",
     phone: "11999998888",
     password: "Senha#2026",
-    plan: "PLUS",
+    segment: "BARBER",
     acceptTerms: true,
   };
 
@@ -67,7 +67,7 @@ describe("SignupService", () => {
     service = module.get(SignupService);
   });
 
-  it("cria a empresa no plano, em teste de 20 dias, e entra", async () => {
+  it("cria a empresa no segmento, em teste de 20 dias, e entra", async () => {
     // Meio-dia de 17/11 em Brasília: o teste vai até 06/12.
     const tokens = await service.signup(dto, new Date("2026-11-17T15:00:00Z"));
 
@@ -76,6 +76,7 @@ describe("SignupService", () => {
       corporateReason: "Studio Aurora",
       subdomain: "studio-aurora",
       timezone: "America/Sao_Paulo",
+      segment: "BARBER",
       limit: { create: { maxProfessionals: 5, maxAdmins: 2 } },
       subscription: {
         create: {
@@ -103,6 +104,15 @@ describe("SignupService", () => {
       password: dto.password,
     });
     expect(tokens).toEqual({ accessToken: "a", refreshToken: "r" });
+  });
+
+  it("Essential nasce com 1 profissional e o preço dele", async () => {
+    await service.signup({ ...dto, segment: "ESSENTIAL" });
+    expect(companyData()).toMatchObject({
+      segment: "ESSENTIAL",
+      limit: { create: { maxProfessionals: 1, maxAdmins: 1 } },
+      subscription: { create: { plan: "ESSENTIAL", price: 44.9 } },
+    });
   });
 
   it("subdomínio ocupado ganha sufixo", async () => {
