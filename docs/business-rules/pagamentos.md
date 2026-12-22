@@ -6,7 +6,7 @@
 
 - Cada agendamento tem no máximo um pagamento. Excluir o pagamento libera o agendamento para um novo.
 - O pagamento pertence à empresa do usuário, assim como o agendamento e o método de pagamento. O agendamento não muda depois da criação.
-- Todo pagamento pertence a **uma** origem: um agendamento, uma contratação de plano ou uma venda de produtos (ver [categorias-produtos.md](categorias-produtos.md), "Venda de produtos"). O cliente do pagamento é o dessa origem, nos filtros por cliente da listagem e do resumo.
+- Todo pagamento pertence a **uma** origem: um agendamento, uma contratação de plano, uma venda de produtos (ver [categorias-produtos.md](categorias-produtos.md), "Venda de produtos") ou uma assinatura do clube (ver [clube.md](clube.md)). O cliente do pagamento é o dessa origem, nos filtros por cliente da listagem e do resumo.
 - Um pagamento gerado pelo sistema nasce como `PENDING` e sem método de pagamento; a baixa para `PAID` é manual.
 - O método de pagamento é opcional enquanto o pagamento não está `PAID`, e obrigatório quando está.
 - Quando o valor não é informado, assume o preço do serviço do agendamento. Se o serviço não tiver preço, o valor passa a ser obrigatório. Valores diferentes do preço continuam permitidos.

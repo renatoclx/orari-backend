@@ -544,6 +544,7 @@ describe("AppointmentService", () => {
         where: {
           status: "COMPLETED",
           recurringAppointmentId: null,
+          clubUsage: { is: null },
           payment: { is: null },
           service: { price: { not: null } },
         },

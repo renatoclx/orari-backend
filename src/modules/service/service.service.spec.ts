@@ -221,6 +221,8 @@ describe("ServiceService", () => {
         appointments: 0,
         recurringAppointments: 0,
         planItems: 0,
+        clubBenefits: 0,
+        clubTermBenefits: 0,
         classGroups: 0,
         ...counts,
       },
@@ -242,6 +244,8 @@ describe("ServiceService", () => {
               appointments: true,
               recurringAppointments: true,
               planItems: true,
+              clubBenefits: true,
+              clubTermBenefits: true,
               classGroups: true,
             },
           },
@@ -253,6 +257,8 @@ describe("ServiceService", () => {
       ["agendamentos", { appointments: 1 }],
       ["recorrências", { recurringAppointments: 2 }],
       ["itens de plano", { planItems: 1 }],
+      ["benefícios de clube", { clubBenefits: 1 }],
+      ["benefícios de assinantes", { clubTermBenefits: 1 }],
       ["turmas", { classGroups: 1 }],
     ])(
       "deve recusar com 409 e não alterar nada quando há %s",
@@ -264,7 +270,7 @@ describe("ServiceService", () => {
         await expect(
           serviceService.remove("service-1", COMPANY_ID),
         ).rejects.toThrow(
-          "O serviço possui agendamentos, recorrências, planos ou turmas vinculados. Inative-o em vez de excluir.",
+          "O serviço possui agendamentos, recorrências, planos, clubes ou turmas vinculados. Inative-o em vez de excluir.",
         );
         await expect(
           serviceService.remove("service-1", COMPANY_ID),

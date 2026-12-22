@@ -1334,6 +1334,8 @@ export class AppointmentService {
         status: AppointmentStatus.COMPLETED,
         // Recorrência e plano já têm a cobrança deles.
         recurringAppointmentId: null,
+        // Atendimento do clube já está pago pela mensalidade.
+        clubUsage: { is: null },
         // Não existe linha de pagamento ligada ao agendamento
         payment: { is: null },
         // Serviço sem preço é gratuito: não gera cobrança.

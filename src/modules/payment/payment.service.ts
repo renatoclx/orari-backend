@@ -16,6 +16,7 @@ import {
 import type { AuthenticatedUser } from "../../common/interfaces/authenticated-user.interface";
 import { PaginatedResult } from "../../common/interfaces/paginated-result.interface";
 import { localDateOf } from "../../common/time/time-zone";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import { PrismaService } from "../../prisma/prisma.service";
 import {
   AppointmentService,
@@ -34,8 +35,10 @@ import { SummaryPaymentsQueryDto } from "./dto/summary-payments-query.dto";
 import { SettlePaymentsDto } from "./dto/settle-payments.dto";
 import { UpdatePaymentDto } from "./dto/update-payment.dto";
 import {
+  announceClubPayments,
   type ClubPaymentOrigin,
   clubCycleSelect,
+  clubTermSelect,
   ensurePaidAtIsNotFuture,
   isOverdue,
   mapUniqueViolation,
@@ -152,6 +155,9 @@ const auditSnapshot = (payment: Payment) => ({
 const SALE_PAYMENT_PROTECTED =
   "O pagamento é de uma venda de produtos: cancele a venda pela comanda";
 
+const CLUB_PAYMENT_PROTECTED =
+  "O pagamento é do clube: para não cobrar mais, cancele a assinatura em Clube, Assinantes";
+
 const withOrigin = {
   paymentMethod: { select: { id: true, name: true } },
   appointment: {
@@ -181,6 +187,7 @@ const withOrigin = {
   },
   clubSubscription: { select: { id: true, client: clientSelect } },
   clubCycles: clubCycleSelect,
+  clubTerm: clubTermSelect,
 } satisfies Prisma.PaymentInclude;
 
 type PaymentWithOrigin = Prisma.PaymentGetPayload<{
@@ -197,6 +204,7 @@ export type PaymentListItem = PaymentResponse &
     | "productSale"
     | "clubSubscription"
     | "clubCycles"
+    | "clubTerm"
   > & {
     client: { id: string; name: string };
     appointment: Omit<
@@ -241,6 +249,7 @@ export class PaymentService {
     private readonly serviceService: ServiceService,
     private readonly companyService: CompanyService,
     private readonly auditService: AuditService,
+    private readonly events: EventEmitter2,
   ) {}
 
   async create(
@@ -455,6 +464,15 @@ export class PaymentService {
     if (payment.productSaleId) {
       throw new ConflictException(SALE_PAYMENT_PROTECTED);
     }
+    // A mensalidade pode ser perdoada (o mês continua valendo); o adiantado, não:
+    // sem ele, o prazo nunca começaria.
+    if (
+      payment.clubSubscriptionId &&
+      dto.status === PaymentStatus.CANCELLED &&
+      (await this.prisma.clubTerm.count({ where: { paymentId: id } })) > 0
+    ) {
+      throw new ConflictException(CLUB_PAYMENT_PROTECTED);
+    }
     const wasPaid = payment.status === PaymentStatus.PAID;
     this.ensureCanChangePaid(payment, currentUser);
 
@@ -515,6 +533,7 @@ export class PaymentService {
       return saved;
     });
 
+    await announceClubPayments(this.events, [updated.clubSubscriptionId]);
     return this.toResponse(updated, await this.todayFor(companyId));
   }
 
@@ -531,6 +550,9 @@ export class PaymentService {
     const payment = await this.findOwned(id, companyId);
     if (payment.productSaleId) {
       throw new ConflictException(SALE_PAYMENT_PROTECTED);
+    }
+    if (payment.clubSubscriptionId) {
+      throw new ConflictException(CLUB_PAYMENT_PROTECTED);
     }
     this.ensureCanChangePaid(payment, currentUser);
 
@@ -676,6 +698,48 @@ export class PaymentService {
     return count;
   }
 
+  /** Cobrança do clube: a mensalidade ou o prazo adiantado (sem vencimento). */
+  async createForClub(
+    db: PrismaClientLike,
+    data: {
+      companyId: string;
+      clubSubscriptionId: string;
+      amount: Decimal;
+      dueDate: Date | null;
+    },
+  ): Promise<string> {
+    const { id } = await db.payment.create({ data, select: { id: true } });
+    return id;
+  }
+
+  /**
+   * Fim da assinatura: o que ainda não venceu (ou não tem vencimento) é
+   * cancelado. O vencido continua PENDING, porque o mês foi usado.
+   */
+  async cancelUpcomingForClub(
+    db: PrismaClientLike,
+    clubSubscriptionId: string,
+    today: Date,
+  ): Promise<void> {
+    await db.payment.updateMany({
+      where: {
+        clubSubscriptionId,
+        status: PaymentStatus.PENDING,
+        deletedAt: null,
+        OR: [{ dueDate: null }, { dueDate: { gte: today } }],
+      },
+      data: { status: PaymentStatus.CANCELLED, updatedAt: new Date() },
+    });
+  }
+
+  /** Troca de clube desfeita antes de valer: a cobrança dela deixa de existir. */
+  async discardForClub(db: PrismaClientLike, id: string): Promise<void> {
+    await db.payment.updateMany({
+      where: { id, status: PaymentStatus.PENDING },
+      data: { deletedAt: new Date(), updatedAt: new Date() },
+    });
+  }
+
   /**
    * Cancela os pagamentos ainda PENDING dos agendamentos futuros cancelados de
    * uma recorrência. Os já pagos não mudam: cancelar não gera reembolso. Deve
@@ -803,6 +867,7 @@ export class PaymentService {
       productSale,
       clubSubscription,
       clubCycles,
+      clubTerm,
       ...rest
     } = payment;
     const { client: appointmentClient, ...appointmentRest } = appointment ?? {};
@@ -821,7 +886,7 @@ export class PaymentService {
       clientPlan: clientPlan ? planRest : null,
       productSale: productSale ? saleRest : null,
       clubSubscription: clubSubscription
-        ? toClubOrigin(clubSubscription.id, clubCycles)
+        ? toClubOrigin(clubSubscription.id, clubCycles, clubTerm)
         : null,
     } as Omit<PaymentListItem, "isOverdue">;
   }

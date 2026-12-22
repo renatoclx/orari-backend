@@ -1,3 +1,4 @@
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import {
   BadRequestException,
   ConflictException,
@@ -46,6 +47,8 @@ describe("PaymentCheckoutService", () => {
   // "Hoje" da comanda: os testes usam UTC e um relógio fixo.
   const companyServiceMock = { getTimeZone: vi.fn() };
 
+  const eventsMock = { emitAsync: vi.fn() };
+
   beforeEach(async () => {
     vi.clearAllMocks();
     vi.setSystemTime(new Date("2026-10-10T12:00:00.000Z"));
@@ -58,6 +61,7 @@ describe("PaymentCheckoutService", () => {
         { provide: PrismaService, useValue: prismaMock },
         { provide: PaymentMethodService, useValue: paymentMethodServiceMock },
         { provide: CompanyService, useValue: companyServiceMock },
+        { provide: EventEmitter2, useValue: eventsMock },
       ],
     }).compile();
 
@@ -655,6 +659,19 @@ describe("PaymentCheckoutService", () => {
           updatedAt: anyDate,
         },
       });
+    });
+
+    it("deve avisar o clube uma vez, depois da baixa, só quando há pagamento dele", async () => {
+      await checkoutService.settle(body, COMPANY_ID);
+      expect(eventsMock.emitAsync).not.toHaveBeenCalled();
+
+      const ofClub = { ...pending("c1"), clubSubscriptionId: "cs-1" };
+      prismaMock.payment.findMany.mockResolvedValue([ofClub, ofClub]);
+      await checkoutService.settle(body, COMPANY_ID);
+      expect(eventsMock.emitAsync).toHaveBeenCalledExactlyOnceWith(
+        "club.payment-changed",
+        { subscriptionIds: ["cs-1"] },
+      );
     });
 
     it("deve recusar paidAt no futuro sem gravar nada", async () => {

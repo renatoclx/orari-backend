@@ -1,3 +1,4 @@
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import {
   BadRequestException,
   ConflictException,
@@ -20,8 +21,10 @@ import { PaymentMethodService } from "../payment-method/payment-method.service";
 import { FindCheckoutsQueryDto } from "./dto/find-checkouts-query.dto";
 import { SettleCheckoutDto } from "./dto/settle-checkout.dto";
 import {
+  announceClubPayments,
   type ClubPaymentOrigin,
   clubCycleSelect,
+  clubTermSelect,
   ensurePaidAtIsNotFuture,
   isOverdue,
   mapUniqueViolation,
@@ -80,6 +83,7 @@ const previousPaymentInclude = {
   },
   clubSubscription: { select: { id: true, clientId: true } },
   clubCycles: clubCycleSelect,
+  clubTerm: clubTermSelect,
 } satisfies Prisma.PaymentInclude;
 
 // Venda de hoje na comanda: itens e o pagamento (só as não canceladas).
@@ -168,6 +172,7 @@ export class PaymentCheckoutService {
     private readonly prisma: PrismaService,
     private readonly paymentMethodService: PaymentMethodService,
     private readonly companyService: CompanyService,
+    private readonly events: EventEmitter2,
   ) {}
 
   /**
@@ -414,7 +419,8 @@ export class PaymentCheckoutService {
     }
     const timeZone = await this.companyService.getTimeZone(companyId);
 
-    return this.prisma.$transaction(async (tx) => {
+    let clubSubscriptionIds: (string | null)[] = [];
+    const result = await this.prisma.$transaction(async (tx) => {
       const payments =
         paymentIds.length > 0
           ? await tx.payment.findMany({
@@ -424,10 +430,12 @@ export class PaymentCheckoutService {
                 appointment: { select: { clientId: true } },
                 clientPlan: { select: { clientId: true } },
                 productSale: { select: { clientId: true } },
+                clubSubscriptionId: true,
                 clubSubscription: { select: { clientId: true } },
               },
             })
           : [];
+      clubSubscriptionIds = payments.map((p) => p.clubSubscriptionId);
       if (payments.length !== paymentIds.length) {
         throw new NotFoundException("Pagamento não encontrado");
       }
@@ -525,6 +533,9 @@ export class PaymentCheckoutService {
 
       return { settled: count + created };
     });
+    // A baixa começa o adiantado e reativa o suspenso na hora.
+    await announceClubPayments(this.events, clubSubscriptionIds);
+    return result;
   }
 
   /**
@@ -620,7 +631,11 @@ export class PaymentCheckoutService {
     return {
       ...this.toCheckoutPayment(payment, today),
       clubSubscription: clubSubscription
-        ? toClubOrigin(clubSubscription.id, payment.clubCycles)
+        ? toClubOrigin(
+            clubSubscription.id,
+            payment.clubCycles,
+            payment.clubTerm,
+          )
         : null,
       productSale: productSale
         ? {

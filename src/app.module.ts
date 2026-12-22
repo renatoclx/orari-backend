@@ -11,6 +11,7 @@ import { AuditModule } from "./modules/audit/audit.module";
 import { AuthModule } from "./modules/auth/auth.module";
 import { BusinessHourModule } from "./modules/business-hour/business-hour.module";
 import { ClassGroupModule } from "./modules/class-group/class-group.module";
+import { ClubModule } from "./modules/club/club.module";
 import { ClientPlanModule } from "./modules/client-plan/client-plan.module";
 import { CityModule } from "./modules/city/city.module";
 import { CompanyAccessModule } from "./modules/company-access/company-access.module";
@@ -110,6 +111,7 @@ import { MailModule } from "./modules/mail/mail.module";
     PaymentModule,
     PlanModule,
     ClientPlanModule,
+    ClubModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -41,6 +41,11 @@ import { CityController } from "../city/city.controller";
 import { ClassGroupController } from "../class-group/class-group.controller";
 import { ClassSessionController } from "../class-group/class-session.controller";
 import { ClientPlanController } from "../client-plan/client-plan.controller";
+import {
+  ClubController,
+  ClubSettingsController,
+  ClubSubscriptionController,
+} from "../club/club.controller";
 import { CompanyAccessController } from "./company-access.controller";
 import { CompanyController } from "../company/company.controller";
 import { ContactController } from "../contact/contact.controller";
@@ -139,6 +144,9 @@ const CONTROLLERS: Controller[] = [
   ClassGroupController,
   ClassSessionController,
   ClientPlanController,
+  ClubController,
+  ClubSubscriptionController,
+  ClubSettingsController,
   CompanyAccessController,
   CompanyController,
   ContactController,

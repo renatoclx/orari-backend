@@ -1,3 +1,4 @@
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import {
   BadRequestException,
   ConflictException,
@@ -77,6 +78,8 @@ describe("PaymentService", () => {
     deletedAt: null,
   };
 
+  const eventsMock = { emitAsync: vi.fn() };
+
   beforeEach(async () => {
     vi.clearAllMocks();
     vi.setSystemTime(new Date("2026-10-10T12:00:00.000Z"));
@@ -97,6 +100,7 @@ describe("PaymentService", () => {
         { provide: PaymentMethodService, useValue: paymentMethodServiceMock },
         { provide: ServiceService, useValue: serviceServiceMock },
         { provide: CompanyService, useValue: companyServiceMock },
+        { provide: EventEmitter2, useValue: eventsMock },
         { provide: AuditService, useValue: auditServiceMock },
       ],
     }).compile();
@@ -363,6 +367,7 @@ describe("PaymentService", () => {
         "productSale",
         "clubSubscription",
         "clubCycles",
+        "clubTerm",
       ]);
     });
 
@@ -1374,6 +1379,47 @@ describe("PaymentService", () => {
         paymentService.remove("payment-1", adminUser),
       ).rejects.toThrow("cancele a venda pela comanda");
       expect(prismaMock.payment.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("pagamento do clube", () => {
+    const clubTermCount = vi.fn();
+    beforeEach(() => {
+      Object.assign(prismaMock, { clubTerm: { count: clubTermCount } });
+      clubTermCount.mockResolvedValue(0);
+      const ofClub = {
+        ...payment,
+        appointmentId: null,
+        clubSubscriptionId: "cs-1",
+      };
+      prismaMock.payment.findFirst.mockResolvedValue(ofClub);
+      prismaMock.payment.update.mockResolvedValue(ofClub);
+    });
+
+    it("não é excluído por aqui", async () => {
+      await expect(
+        paymentService.remove("payment-1", adminUser),
+      ).rejects.toThrow("cancele a assinatura");
+      expect(prismaMock.payment.update).not.toHaveBeenCalled();
+    });
+
+    it("a mensalidade pode ser cancelada, e o clube é avisado", async () => {
+      await paymentService.update(
+        "payment-1",
+        { status: "CANCELLED" },
+        adminUser,
+      );
+      expect(eventsMock.emitAsync).toHaveBeenCalledWith(
+        "club.payment-changed",
+        { subscriptionIds: ["cs-1"] },
+      );
+    });
+
+    it("o adiantado não pode ser cancelado por aqui", async () => {
+      clubTermCount.mockResolvedValue(1);
+      await expect(
+        paymentService.update("payment-1", { status: "CANCELLED" }, adminUser),
+      ).rejects.toThrow("cancele a assinatura");
     });
   });
 });

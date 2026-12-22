@@ -746,6 +746,7 @@ model Payment {
   paymentMethod    PaymentMethod?    @relation(fields: [paymentMethodId], references: [id], onDelete: Restrict)
   clubSubscription ClubSubscription? @relation(fields: [clubSubscriptionId], references: [id], onDelete: Restrict)
   clubCycles       ClubCycle[]
+  clubTerm         ClubTerm?
 
   // Parcial: um pagamento excluído libera o agendamento para um novo pagamento.
   @@unique([appointmentId], where: raw("\"deletedAt\" IS NULL"))
@@ -2251,8 +2252,11 @@ model ClubSubscription {
   id            String    @id @default(uuid())
   companyId     String
   clientId      String
-  // Dia da entrada: define o dia em que o mês da assinatura se renova.
+  // Dia da entrada (no adiantado, o dia em que começou de fato).
   startDate     DateTime  @db.Date
+  // Data que define o dia da renovação. É a entrada, até o mês recomeçar em
+  // outro dia (volta de uma suspensão ou troca na hora).
+  anchorDate    DateTime  @db.Date
   // Último dia de uso, quando já se sabe: fim do prazo adiantado ou do
   // cancelamento. Vazio no mensal em andamento.
   endDate       DateTime? @db.Date
@@ -2297,6 +2301,10 @@ model ClubTerm {
   commissionPercent Decimal     @db.Decimal(5, 2)
   createdAt         DateTime    @default(now())
 
+  // Só no adiantado: o pagamento do prazo inteiro. O prazo começa na baixa.
+  paymentId String? @unique
+
+  payment      Payment?          @relation(fields: [paymentId], references: [id], onDelete: Restrict)
   subscription ClubSubscription  @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
   club         Club              @relation(fields: [clubId], references: [id])
   benefits     ClubTermBenefit[]

@@ -290,6 +290,8 @@ export class ServiceService {
             appointments: true,
             recurringAppointments: true,
             planItems: true,
+            clubBenefits: true,
+            clubTermBenefits: true,
             classGroups: true,
           },
         },
@@ -300,11 +302,13 @@ export class ServiceService {
       related.appointments +
         related.recurringAppointments +
         related.planItems +
+        related.clubBenefits +
+        related.clubTermBenefits +
         related.classGroups >
       0
     ) {
       throw new ConflictException(
-        "O serviço possui agendamentos, recorrências, planos ou turmas vinculados. Inative-o em vez de excluir.",
+        "O serviço possui agendamentos, recorrências, planos, clubes ou turmas vinculados. Inative-o em vez de excluir.",
       );
     }
   }

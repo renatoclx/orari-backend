@@ -1,3 +1,8 @@
+import type { EventEmitter2 } from "@nestjs/event-emitter";
+import {
+  CLUB_EVENTS,
+  type ClubPaymentChangedEvent,
+} from "../../common/events/club-events";
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { Prisma } from "../../../generated/prisma/client";
 import {
@@ -33,6 +38,13 @@ export const clubCycleSelect = {
   orderBy: { startDate: "asc" },
 } satisfies Prisma.Payment$clubCyclesArgs;
 
+// O adiantado que espera a baixa ainda não tem meses: o clube vem das regras.
+export const clubTermSelect = {
+  select: { billing: true, club: { select: { name: true } } },
+} satisfies Prisma.ClubTermDefaultArgs;
+
+type ClubTermRow = Prisma.ClubTermGetPayload<typeof clubTermSelect>;
+
 type ClubCycleRow = Prisma.ClubCycleGetPayload<typeof clubCycleSelect>;
 
 /** Origem "clube" de um pagamento: qual assinatura, clube e período ele paga. */
@@ -44,15 +56,27 @@ export interface ClubPaymentOrigin {
   to: Date | null;
 }
 
+/** Avisa o Clube, depois de gravar, e espera a assinatura ser atualizada. */
+export async function announceClubPayments(
+  events: EventEmitter2,
+  subscriptionIds: (string | null | undefined)[],
+): Promise<void> {
+  const ids = [...new Set(subscriptionIds.filter((id) => id != null))];
+  if (ids.length === 0) return;
+  const event: ClubPaymentChangedEvent = { subscriptionIds: ids };
+  await events.emitAsync(CLUB_EVENTS.paymentChanged, event);
+}
+
 export function toClubOrigin(
   subscriptionId: string,
   cycles: ClubCycleRow[],
+  term?: ClubTermRow | null,
 ): ClubPaymentOrigin {
   const first = cycles.at(0);
   return {
     id: subscriptionId,
-    clubName: first?.term.club.name ?? "",
-    billing: first?.term.billing ?? null,
+    clubName: first?.term.club.name ?? term?.club.name ?? "",
+    billing: first?.term.billing ?? term?.billing ?? null,
     from: first?.startDate ?? null,
     to: cycles.at(-1)?.endDate ?? null,
   };
