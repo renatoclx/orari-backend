@@ -67,6 +67,18 @@
 - Cancelar devolve o crédito. A **falta gasta**; o administrador pode devolver, uma vez só.
 - Comissão: o percentual do clube, guardado ao marcar, sobre a comissão normal, inclusive a fixa (ver [financeiro.md](financeiro.md)). O liberado também gera; a falta, não.
 
+## Visão geral
+
+- **No período** (padrão: mês atual, no fuso da empresa): assinantes que começaram a usar, cancelamentos, valor recebido (sem descontar devoluções) e visitas, isto é, atendimentos concluídos pelo clube, inclusive os liberados. A média divide pelas assinaturas com algum mês dentro do período.
+- **Hoje:** assinantes por situação e o que está a receber e em atraso, inclusive de quem já saiu devendo.
+- **Quem está sumindo:** pode usar o clube, entrou há 30 dias ou mais, não foi atendido nos últimos 30 dias (nem fora do clube) e não tem horário marcado.
+- **Uso por clube:** sempre os últimos 30 dias, sem seguir o período. Compara um mês pago de cada assinante (no adiantado, o preço por mês) com o que as visitas custariam pelo preço de hoje. Usar mais do que pagou não é prejuízo: o aviso só aparece quando as **comissões** passam do que foi pago.
+
+## Clube no histórico do cliente
+
+- Mostra a assinatura mais recente, aberta ou encerrada. A frequência soma todas as assinaturas do cliente.
+- Intervalo médio: entre dias diferentes de visita. A falta conta mesmo quando não foi descontada.
+
 ## Pagamentos do clube
 
 - São a quarta origem de [pagamento](pagamentos.md) e não podem ser excluídos.
@@ -75,16 +87,20 @@
 
 ## Rotas
 
-| Rota                                                      | O que faz                                     |
-| --------------------------------------------------------- | --------------------------------------------- |
-| `GET/POST /clubs`, `GET/PATCH /clubs/:id`                 | Clubes                                        |
-| `GET/POST /club-subscriptions`, `GET .../:id`             | Assinantes, com situação, saldo e mensalidade |
-| `GET /club-subscriptions/eligible-appointments`           | Horários que podem passar para o clube        |
-| `POST /club-subscriptions/:id/change-preview` e `/change` | Prévia (não grava) e troca de clube           |
-| `GET .../:id/cancel-preview`, `POST .../:id/cancel`       | Prévia e cancelamento                         |
-| `POST /club-subscriptions/appointments/:id/return-credit` | Devolve o crédito de uma falta                |
-| `GET /appointments/club-member?clientId=`                 | O clube do cliente (ou nulo)                  |
-| `GET /appointments/club-coverage`                         | O clube cobre este serviço neste horário?     |
-| `GET/PUT /club-settings`                                  | Dias de tolerância                            |
+| Rota                                                            | O que faz                                     |
+| --------------------------------------------------------------- | --------------------------------------------- |
+| `GET/POST /clubs`, `GET/PATCH /clubs/:id`                       | Clubes                                        |
+| `GET/POST /club-subscriptions`, `GET .../:id`                   | Assinantes, com situação, saldo e mensalidade |
+| `GET /club-subscriptions/eligible-appointments`                 | Horários que podem passar para o clube        |
+| `POST /club-subscriptions/:id/change-preview` e `/change`       | Prévia (não grava) e troca de clube           |
+| `GET .../:id/cancel-preview`, `POST .../:id/cancel`             | Prévia e cancelamento                         |
+| `POST /club-subscriptions/appointments/:id/return-credit`       | Devolve o crédito de uma falta                |
+| `GET /appointments/club-member?clientId=`                       | O clube do cliente (ou nulo)                  |
+| `GET /appointments/club-coverage`                               | O clube cobre este serviço neste horário?     |
+| `GET/PUT /club-settings`                                        | Dias de tolerância                            |
+| `GET /club-overview`                                            | Números da Visão geral                        |
+| `GET /club-overview/away`                                       | Quem está sumindo                             |
+| `GET /club-subscriptions/client/:clientId`                      | Assinatura e frequência do cliente            |
+| `GET /club-subscriptions/client/:clientId/visits` e `/payments` | Visitas e pagamentos do cliente               |
 
 A baixa é a de sempre (`PATCH /payments/settle`).

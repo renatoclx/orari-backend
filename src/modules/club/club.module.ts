@@ -4,7 +4,11 @@ import { PaymentMethodModule } from "../payment-method/payment-method.module";
 import { PaymentModule } from "../payment/payment.module";
 import { PeopleModule } from "../people/people.module";
 import { ServiceModule } from "../service/service.module";
+import { ClubClientController } from "./club-client.controller";
+import { ClubClientService } from "./club-client.service";
 import { ClubLifecycleService } from "./club-lifecycle.service";
+import { ClubOverviewController } from "./club-overview.controller";
+import { ClubOverviewService } from "./club-overview.service";
 import { ClubSubscriptionService } from "./club-subscription.service";
 import { ClubUsageModule } from "./club-usage.module";
 import {
@@ -24,10 +28,18 @@ import { ClubService } from "./club.service";
     ServiceModule,
   ],
   controllers: [
+    ClubClientController,
     ClubController,
     ClubSubscriptionController,
     ClubSettingsController,
+    ClubOverviewController,
   ],
-  providers: [ClubService, ClubSubscriptionService, ClubLifecycleService],
+  providers: [
+    ClubOverviewService,
+    ClubClientService,
+    ClubService,
+    ClubSubscriptionService,
+    ClubLifecycleService,
+  ],
 })
 export class ClubModule {}
