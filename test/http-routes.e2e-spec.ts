@@ -868,7 +868,7 @@ describe("Rotas HTTP", () => {
       expect(response.headers["content-type"]).toContain("application/pdf");
       expect(response.headers["cache-control"]).toBe("no-store");
       expect(response.headers["content-disposition"]).toMatch(
-        /^inline; filename="ficha-anamnese-\d{4}-\d{2}-\d{2}\.pdf"$/,
+        /^inline; filename="ficha-atendimento-\d{4}-\d{2}-\d{2}\.pdf"$/,
       );
       // O histórico é impresso por padrão; includeHistory=false o omite.
       expect(pdf.generate).toHaveBeenLastCalledWith(
